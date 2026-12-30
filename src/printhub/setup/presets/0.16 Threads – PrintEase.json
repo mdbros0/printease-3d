@@ -1,0 +1,19 @@
+{
+ "bottom_shell_layers": "4",
+ "brim_type": "outer_only",
+ "from": "User",
+ "inherits": "0.16mm Optimal @Elegoo CC2 0.4 nozzle",
+ "reduce_infill_retraction": "1",
+ "name": "0.16 Threads – PrintEase",
+ "print_extruder_id": [
+  "1"
+ ],
+ "print_extruder_variant": [
+  "Direct Drive Standard"
+ ],
+ "print_settings_id": "0.16 Threads – PrintEase",
+ "sparse_infill_pattern": "gyroid",
+ "version": "1.5.3.8",
+ "wall_loops": "3",
+ "instantiation": "true"
+}

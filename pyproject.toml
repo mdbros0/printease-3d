@@ -1,0 +1,34 @@
+[project]
+name = "orcaslicer-cli-mcp"
+version = "0.1.6"
+description = "MCP server that slices with the official, unmodified OrcaSlicer CLI"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.11"
+dependencies = [
+    "mcp>=2.3,<3",
+    "paho-mqtt>=2,<3",
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.30",
+    "httpx>=0.27",
+    "pywebpush>=2",
+    "python-multipart>=0.0.9",
+    "numpy>=2",
+    "segno>=1.6",
+    "pywin32>=306; sys_platform == 'win32'",
+]
+
+[project.scripts]
+orcaslicer-mcp = "orcaslicer_mcp.server:main"
+printhub = "printhub.__main__:main"
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/orcaslicer_mcp", "src/printhub"]
+artifacts = ["src/printhub/static/**"]  # the built web app is git-ignored but belongs in the package

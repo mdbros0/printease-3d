@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- Maskable: art kept inside the central 80 % safe zone (radius 205). -->
+  <rect width="512" height="512" fill="#0e0e10"/>
+  <g transform="translate(256 252) scale(1.0) translate(-256 -252)">
+  <g id="art">
+    <rect x="200" y="104" width="112" height="16" rx="8" fill="#f4f4f5"/>
+    <rect x="200" y="128" width="112" height="16" rx="8" fill="#f4f4f5"/>
+    <rect x="200" y="152" width="112" height="16" rx="8" fill="#f4f4f5"/>
+    <rect x="242" y="164" width="28" height="20" fill="#f4f4f5"/>
+    <rect x="196" y="180" width="120" height="60" rx="16" fill="#f4f4f5"/>
+    <path d="M232 236h48l-14 34a10 10 0 0 1-20 0z" fill="#22c55e"/>
+    <rect x="136" y="292" width="132" height="28" rx="14" fill="#22c55e"/>
+    <rect x="136" y="332" width="240" height="28" rx="14" fill="#22c55e" opacity=".72"/>
+    <rect x="136" y="372" width="240" height="28" rx="14" fill="#22c55e" opacity=".44"/>
+  </g>
+  </g>
+</svg>

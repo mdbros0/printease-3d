@@ -1,0 +1,76 @@
+<#
+Builds the Windows installer:  powershell -ExecutionPolicy Bypass -File packaging\build.ps1
+Needs uv, Node.js and Inno Setup 6. Result: dist\PrintEase-3D-Setup-<version>.exe
+-PayloadOnly stops before Inno Setup and leaves the app folder in build\app.
+#>
+param([switch]$PayloadOnly, [string]$PythonVersion = "3.14", [string]$OutDir)
+$ErrorActionPreference = "Stop"
+$root = Split-Path -Parent $PSScriptRoot
+$build = Join-Path $root "build"
+$app = Join-Path $build "app"
+$py = Join-Path $app "python"
+if (-not $OutDir) { $OutDir = Join-Path $root "dist" }
+$version = (Select-String -Path "$root\pyproject.toml" -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+
+$iscc = $null
+if (-not $PayloadOnly) {
+    $iscc = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe",
+        "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+    if (-not $iscc) { throw "Inno Setup 6 is missing: winget install JRSoftware.InnoSetup" }
+}
+
+function Invoke-Tool([scriptblock]$command) {
+    & $command
+    if ($LASTEXITCODE -ne 0) { throw "Failed ($LASTEXITCODE): $command" }
+}
+
+Push-Location $root
+try {
+    # the web app
+    Push-Location web
+    if (-not (Test-Path node_modules)) { Invoke-Tool { npm ci } }
+    Invoke-Tool { npm run build }
+    Pop-Location
+
+    # its own Python (python-build-standalone, as uv installs it), so the PC needs none
+    if (Test-Path $build) { Remove-Item -Recurse -Force $build }
+    New-Item -ItemType Directory -Force $app | Out-Null
+    Invoke-Tool { uv python install --quiet $PythonVersion }
+    $found = & uv python find --managed-python --system --no-project $PythonVersion
+    if ($LASTEXITCODE -ne 0) { throw "No Python $PythonVersion" }
+    # uv's folder is a link to the exact version: copy the real one, or the clean-up below would reach into it
+    $base = & $found -I -c "import os, sys; print(os.path.realpath(sys.base_prefix))"
+    Copy-Item -Recurse $base $py
+    if ((Get-Item $py).LinkType -or -not (Test-Path "$py\Lib\os.py")) { throw "Not a full copy of Python: $base" }
+    Remove-Item -Force -ErrorAction SilentlyContinue "$py\Lib\EXTERNALLY-MANAGED"   # this copy is ours
+
+    # the locked dependencies and the app itself
+    Invoke-Tool { uv export --quiet --frozen --no-dev --no-emit-project -o "$build\requirements.txt" }
+    Invoke-Tool { uv pip install --quiet --python "$py\python.exe" --require-hashes --link-mode copy -r "$build\requirements.txt" }
+    Invoke-Tool { uv build --quiet --wheel -o "$build\wheel" }
+    Invoke-Tool { uv pip install --quiet --python "$py\python.exe" --no-deps --link-mode copy (Get-ChildItem "$build\wheel\*.whl").FullName }
+
+    # parts nothing here uses
+    $site = "$py\Lib\site-packages"
+    foreach ($p in "$py\tcl", "$py\include", "$py\libs", "$py\Lib\test", "$py\Lib\idlelib", "$py\Lib\tkinter", "$py\Lib\turtledemo",
+        "$py\Lib\ensurepip", "$site\pip", "$site\pythonwin", "$site\win32comext", "$site\PyWin32.chm", "$site\win32\Demos", "$site\win32com\demos") {
+        if (Test-Path $p) { Remove-Item -Recurse -Force $p }
+    }
+    Get-ChildItem "$py\DLLs" -Include "_tkinter*", "tcl*.dll", "tk*.dll", "_test*" -Recurse | Remove-Item -Force
+    Get-ChildItem $site -Directory -Recurse -Filter tests | Where-Object { $_.FullName -match "\\numpy\\" } | Remove-Item -Recurse -Force
+    Copy-Item "$py\pythonw.exe" "$py\PrintEase 3D.exe"   # so Task Manager shows the app's name
+    Copy-Item "$root\LICENSE" $app
+
+    Invoke-Tool { & "$py\python.exe" -I -c "import printhub.desktop, printhub.app, orcaslicer_mcp.server, win32gui, win32job; from printhub.app import STATIC_DIR as s; assert (s/'index.html').is_file()" }
+    Get-ChildItem $py -Directory -Recurse -Filter __pycache__ | Remove-Item -Recurse -Force
+    # compiled here, or the first start on a new PC takes over ten seconds with nothing on screen
+    Invoke-Tool { & "$py\python.exe" -I -m compileall -q -j 4 --invalidation-mode unchecked-hash "$py\Lib" }
+    $mb = [int]((Get-ChildItem $app -Recurse -File | Measure-Object Length -Sum).Sum / 1MB)
+    Write-Host "App folder: $app ($mb MB)"
+    if ($PayloadOnly) { return }
+
+    Invoke-Tool { & $iscc /Qp "/DVersion=$version" "/O$OutDir" "$PSScriptRoot\printease.iss" }
+    $exe = Get-Item "$OutDir\PrintEase-3D-Setup-$version.exe"
+    Write-Host "$($exe.FullName) ($([int]($exe.Length / 1MB)) MB)"
+    Write-Host "sha256 $((Get-FileHash $exe).Hash.ToLower())"
+} finally { while ((Get-Location).Path -ne $root) { Pop-Location }; Pop-Location }

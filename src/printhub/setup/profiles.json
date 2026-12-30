@@ -1,0 +1,481 @@
+{
+ "tag": "v2.5.2",
+ "files": {
+  "Elegoo/filament/BASE/Elegoo ABS @base.json": {
+   "sha256": "7b9ef51352c7cb75df7177c4ffcf233ac3be6b6fe66c2e5c27c4687b000bcb08",
+   "size": 356
+  },
+  "Elegoo/filament/BASE/Elegoo ASA @base.json": {
+   "sha256": "e09f99551b6fc03cc82df438ddf492dbc173a778e07888a77d012db60ab41ef6",
+   "size": 279
+  },
+  "Elegoo/filament/BASE/Elegoo ASA-CF @base.json": {
+   "sha256": "d808deb4d03b2cf4ed8b9dc55c8936fd852007a220e276f573976e2e5d73dce1",
+   "size": 163
+  },
+  "Elegoo/filament/BASE/Elegoo PAHT-CF @base.json": {
+   "sha256": "17ad2147522db28ec129479521615de988f7184dc9a1abcb566d44f76bcc299e",
+   "size": 1210
+  },
+  "Elegoo/filament/BASE/Elegoo PC @base.json": {
+   "sha256": "34aa38ec6231f00aa1b90aa3668fc947d209b037dc8056b31a038ea88745e258",
+   "size": 338
+  },
+  "Elegoo/filament/BASE/Elegoo PC-FR @base.json": {
+   "sha256": "775115f42808801beff6f8e083b47d00bd9464400c2582210365b4e28fefeda3",
+   "size": 161
+  },
+  "Elegoo/filament/BASE/Elegoo PET-CF @base.json": {
+   "sha256": "f1754504ed16fa1243728565dae3381d2f06dedf9681cc55be9ac2aad3585085",
+   "size": 199
+  },
+  "Elegoo/filament/BASE/Elegoo PETG @base.json": {
+   "sha256": "ae44aa47980ea5ea27e7074e71dcf63beddff7709d2c59df8d1d5ad9dd7addad",
+   "size": 1152
+  },
+  "Elegoo/filament/BASE/Elegoo PETG HF @base.json": {
+   "sha256": "e6fd09e4659c34ef1d08cf97b9af91e4d21eea27bf0dfc95ff452111ba2dbe54",
+   "size": 165
+  },
+  "Elegoo/filament/BASE/Elegoo PETG PRO @base.json": {
+   "sha256": "8945479107dc054b7994a885c99f8af70fc8643808ca8374dc5a6724136065ec",
+   "size": 166
+  },
+  "Elegoo/filament/BASE/Elegoo PETG Translucent @base.json": {
+   "sha256": "cc4f92df4299e10cb5299caf4120972d5c4227a70d85d1c84118779ee1e39247",
+   "size": 174
+  },
+  "Elegoo/filament/BASE/Elegoo PETG-CF @base.json": {
+   "sha256": "e26f2d407547044eba3323b3522d68abe5eabd9001ef89fb6ec35096a1c34eb9",
+   "size": 165
+  },
+  "Elegoo/filament/BASE/Elegoo PETG-GF @base.json": {
+   "sha256": "38ccd90fd9d6589355d1d8efdbd34d18514237e374af584d3bbeac2344d77513",
+   "size": 165
+  },
+  "Elegoo/filament/BASE/Elegoo PLA @base.json": {
+   "sha256": "276d14580fafdecceccb50a728ac3654cf4a3b84fb6daa46844c04366a6da591",
+   "size": 340
+  },
+  "Elegoo/filament/BASE/Elegoo PLA Basic @base.json": {
+   "sha256": "6b13bbd8df6923b7ff9f1de0ac5af480c103794163d3a753c8b7b1ae799bd6b5",
+   "size": 166
+  },
+  "Elegoo/filament/BASE/Elegoo PLA Galaxy @base.json": {
+   "sha256": "3f5ca5ce1c266e075cfb7eb0adffa0cc22c677410f4789e941162735819ffcaa",
+   "size": 167
+  },
+  "Elegoo/filament/BASE/Elegoo PLA Glow @base.json": {
+   "sha256": "8399329f55142e1c2552f93ae44b6e4ae0e4c5b97cde95460862ae81b4c4de23",
+   "size": 165
+  },
+  "Elegoo/filament/BASE/Elegoo PLA Marble @base.json": {
+   "sha256": "959f67ca201097159d70a39ccb40b68c7e595a9144791dbc7476983de0767783",
+   "size": 167
+  },
+  "Elegoo/filament/BASE/Elegoo PLA Matte @base.json": {
+   "sha256": "70cbd5ecda6befd876764d58376e539489427bcbade6f046d49db257b5ced0b9",
+   "size": 166
+  },
+  "Elegoo/filament/BASE/Elegoo PLA PRO @base.json": {
+   "sha256": "172ed31099a9d2d92f11d15e761e066cec62f8d9b7c9e790a5da8de129d81fda",
+   "size": 164
+  },
+  "Elegoo/filament/BASE/Elegoo PLA Silk @base.json": {
+   "sha256": "2bcf0a1cf10673d6929f1526b666860f8eefc4d1854eb00ffbd08f571411169f",
+   "size": 165
+  },
+  "Elegoo/filament/BASE/Elegoo PLA Sparkle @base.json": {
+   "sha256": "cd3d0a0cbe10327ed9b427d32cd1fd56035457da78f85e47b0831d0d5f5cc1aa",
+   "size": 168
+  },
+  "Elegoo/filament/BASE/Elegoo PLA Translucent2 @base.json": {
+   "sha256": "592efb1962f4ddb9be4ef229f0abbccf8f914598a5ae5334ebefa66dd02b7059",
+   "size": 173
+  },
+  "Elegoo/filament/BASE/Elegoo PLA Wood @base.json": {
+   "sha256": "dd066c14e7ea6b2386db794f729497238eb0c6d9fee4c3213a162329cbf7a2a4",
+   "size": 165
+  },
+  "Elegoo/filament/BASE/Elegoo PLA+ @base.json": {
+   "sha256": "6e2af5ade89e48629e14d23576adc46d1065108227ff45f11ed704c9e98a730d",
+   "size": 161
+  },
+  "Elegoo/filament/BASE/Elegoo PLA-CF @base.json": {
+   "sha256": "e9fd5af93d5bcbc7b552b157f6d994b097eb1a9239bba6f21293544f2ec22306",
+   "size": 163
+  },
+  "Elegoo/filament/BASE/Elegoo Rapid PETG @base.json": {
+   "sha256": "5e7eb33e3786083ef9a614ca2257670ee878f44fb9424591f2a163c36c9af926",
+   "size": 168
+  },
+  "Elegoo/filament/BASE/Elegoo Rapid PLA+ @base.json": {
+   "sha256": "e716b5a5fd94b491c5a8af491fb5276cbf9deef377d6210defa171657b7a56a2",
+   "size": 167
+  },
+  "Elegoo/filament/BASE/Elegoo Rapid TPU 95A @base.json": {
+   "sha256": "586d621dc4738e4a640a4d705cd5385ad6d80e68cbc89daa32ff56ab23afe859",
+   "size": 174
+  },
+  "Elegoo/filament/BASE/Elegoo TPU 95A @base.json": {
+   "sha256": "2b8892131b4a6912b4e54db62fa484880b55171c648d6f7fd8a8b5d046578029",
+   "size": 433
+  },
+  "Elegoo/filament/BASE/Generic ABS @base.json": {
+   "sha256": "ae9e9a49c9071c588b5d96721a257cd264554a6a00650320f527b6e539093bc8",
+   "size": 278
+  },
+  "Elegoo/filament/BASE/Generic ASA @base.json": {
+   "sha256": "367445bbf69018481b55445805565360019db8aaac4dbdad59216f403c369197",
+   "size": 278
+  },
+  "Elegoo/filament/BASE/Generic PA @base.json": {
+   "sha256": "98286f8f6aa8f405824a53713b0d52e0160e26fd38edbc2b4615356b40d06798",
+   "size": 784
+  },
+  "Elegoo/filament/BASE/Generic PC @base.json": {
+   "sha256": "0efa7699669a8d08902e25d7145ebf418b453c4ffbb44930a9e52d1c5fd2fca1",
+   "size": 275
+  },
+  "Elegoo/filament/BASE/Generic PET @base.json": {
+   "sha256": "657446f7ce93e977c5a7d50d40dfdef783a6ad3874127d6d2daa1ae91b312df9",
+   "size": 1019
+  },
+  "Elegoo/filament/BASE/Generic PETG @base.json": {
+   "sha256": "646d6f2e37c5f98f14cda3704f5ecaa042dc818d39127286ef513b008407ba2c",
+   "size": 1021
+  },
+  "Elegoo/filament/BASE/Generic PLA @base.json": {
+   "sha256": "17662826b8c1330935d5237bd9c8acd03434b78ad0976f52048aa52fb88eb50d",
+   "size": 374
+  },
+  "Elegoo/filament/ECC2/Elegoo ABS @ECC2.json": {
+   "sha256": "72b621ca121a66b4f5f5600b9783aaee49c107e2382ca9954298241abc43e2aa",
+   "size": 601
+  },
+  "Elegoo/filament/ECC2/Elegoo ASA @ECC2.json": {
+   "sha256": "7e4da3593546386e4c51fc26011024c4b8cce0635cdaa6f4fcdb914a8224ebce",
+   "size": 523
+  },
+  "Elegoo/filament/ECC2/Elegoo ASA-CF @ECC2.json": {
+   "sha256": "aa95c5f666caaaa921af06f5dc30313f0cacea57753575527265d9c0e4850876",
+   "size": 697
+  },
+  "Elegoo/filament/ECC2/Elegoo PAHT-CF @ECC2.json": {
+   "sha256": "17094f8e0b9b7211c2444ee903798ae3c227eb72cad57f5cfe84b339f744cc4b",
+   "size": 1702
+  },
+  "Elegoo/filament/ECC2/Elegoo PC @ECC2.json": {
+   "sha256": "73359be7494a28cc2672c2bc694d5c7e37df28aaee03a0724599d9083e425aec",
+   "size": 1495
+  },
+  "Elegoo/filament/ECC2/Elegoo PC-FR @ECC2.json": {
+   "sha256": "74a6f08ff1f834f9fcff3b8f7e19b72f1e95e5b7676d2ea532c18d1d511e6024",
+   "size": 773
+  },
+  "Elegoo/filament/ECC2/Elegoo PET-CF @ECC2.json": {
+   "sha256": "b6e7f2305afefe7bc68df6ada4efa0b290f07121d64b02d6c7ca70c53358cb7c",
+   "size": 1027
+  },
+  "Elegoo/filament/ECC2/Elegoo PETG @ECC2.json": {
+   "sha256": "b7392d507eac56a2f55e571799fadfa15d9cdc661632fb0e199fa155cc1c76fb",
+   "size": 613
+  },
+  "Elegoo/filament/ECC2/Elegoo PETG HF @ECC2.json": {
+   "sha256": "abb44994072fba4950cb7dc3bcb9f5f92f9efa2513d40bbec93c72ee7d8d4afd",
+   "size": 801
+  },
+  "Elegoo/filament/ECC2/Elegoo PETG PRO @ECC2.json": {
+   "sha256": "a68d5fb28d745d61ffbefa182e7e9ab5b32d88869cc6e6452af20f1f25d12f87",
+   "size": 531
+  },
+  "Elegoo/filament/ECC2/Elegoo PETG Translucent @ECC2.json": {
+   "sha256": "cef5d9d2de995236ec4b2f9bd43a1f1cfdc2e9d4502d518b0950da83a26b3023",
+   "size": 628
+  },
+  "Elegoo/filament/ECC2/Elegoo PETG-CF @ECC2.json": {
+   "sha256": "90cbaad036322be4a66e9ade92d62b4258aab10214bfc8732bf0f134704415ff",
+   "size": 836
+  },
+  "Elegoo/filament/ECC2/Elegoo PETG-GF @ECC2.json": {
+   "sha256": "d2a2ef9c5d06bf672dd434bb629f93b3a82614829c1cb8de951f6aacf619c1a1",
+   "size": 797
+  },
+  "Elegoo/filament/ECC2/Elegoo PLA @ECC2.json": {
+   "sha256": "82b0af5f5dc22396eecadee053dcc03d4201517d7cde3a1b06d5928bca2e2856",
+   "size": 1168
+  },
+  "Elegoo/filament/ECC2/Elegoo PLA Basic @ECC2.json": {
+   "sha256": "312ad121ffa42d0ba1cb3c033cfe58d1ec412504e3a64d637325f803f288144f",
+   "size": 1228
+  },
+  "Elegoo/filament/ECC2/Elegoo PLA Galaxy @ECC2.json": {
+   "sha256": "7c4abb4be41d3c08f0d3dd732110dd23decfe5a46e1f8382f4e84f56ccff59c7",
+   "size": 1261
+  },
+  "Elegoo/filament/ECC2/Elegoo PLA Glow @ECC2.json": {
+   "sha256": "43e22b729ecc7a11f8dbd4d01cdc12805001b5e23843b66e43c8906f9a2d42fa",
+   "size": 1258
+  },
+  "Elegoo/filament/ECC2/Elegoo PLA Marble @ECC2.json": {
+   "sha256": "fe9a1f3d7c2639d4982b3231dfcbc2f9304c5834e1a9d899a70ce2fb83124092",
+   "size": 1262
+  },
+  "Elegoo/filament/ECC2/Elegoo PLA Matte @ECC2.json": {
+   "sha256": "410bc166ca95f1cdea0cb1676d13afcbab015ab2a82e20748399d401cfee26f7",
+   "size": 1396
+  },
+  "Elegoo/filament/ECC2/Elegoo PLA PRO @ECC2.json": {
+   "sha256": "20bcdaa652135018d8f741fded9068c8eb1a1784337bdcb3251e5754f51e2f50",
+   "size": 1128
+  },
+  "Elegoo/filament/ECC2/Elegoo PLA Silk @ECC2.json": {
+   "sha256": "77327faf6eeb566271cb05597ff37e1710f916707efeae1cb8b3af034f4b594f",
+   "size": 1435
+  },
+  "Elegoo/filament/ECC2/Elegoo PLA Sparkle @ECC2.json": {
+   "sha256": "e24d58c937b1bdd56fd5a6c23b8dd7799ffeb99301454517d9bc0d8a4f77c426",
+   "size": 1302
+  },
+  "Elegoo/filament/ECC2/Elegoo PLA Translucent2 @ECC2.json": {
+   "sha256": "7c4d7819bba637cfd7c2b06b4c469aa4e390389d2f0b99a82c95b81706cfd767",
+   "size": 1324
+  },
+  "Elegoo/filament/ECC2/Elegoo PLA Wood @ECC2.json": {
+   "sha256": "6469a0e3ba2ab4a1a528abd86fb49b9c8aed124e5494ef12226a64859ee2cbb5",
+   "size": 1257
+  },
+  "Elegoo/filament/ECC2/Elegoo PLA+ @ECC2.json": {
+   "sha256": "0aec84a091d0754e37a12845a7a71df495b47e2012562f7604b3f4981e97ac0e",
+   "size": 1082
+  },
+  "Elegoo/filament/ECC2/Elegoo PLA-CF @ECC2.json": {
+   "sha256": "4987719b7a4c089afe5304845f187f6c0f156e35016ea235070762715e43fea8",
+   "size": 1553
+  },
+  "Elegoo/filament/ECC2/Elegoo Rapid PETG @ECC2.json": {
+   "sha256": "f8ddea0836e4b6fe85815363b0ffb9de01bb66d36af1be99b85370eb3b3e2d60",
+   "size": 766
+  },
+  "Elegoo/filament/ECC2/Elegoo Rapid PLA+ @ECC2.json": {
+   "sha256": "3599387a7761a30715e0721dd01d7f134f08a5564ca6de030fbfe116747db69d",
+   "size": 1443
+  },
+  "Elegoo/filament/ECC2/Elegoo Rapid TPU 95A @ECC2.json": {
+   "sha256": "963b065e96e32fca477e22b1a11585385c195676abaa695019cdaad14bc0f540",
+   "size": 684
+  },
+  "Elegoo/filament/ECC2/Elegoo TPU 95A @ECC2.json": {
+   "sha256": "e3e0d030343ece78c2721e171aec45f5b2ef4aa054315e74d960d92cd435e752",
+   "size": 490
+  },
+  "Elegoo/filament/Generic/Generic ABS @Elegoo Centauri.json": {
+   "sha256": "5189c8d66608ef8f8ed35ae385abfe8a2aecd73c3843b2a39bbbd3b87e046e9c",
+   "size": 544
+  },
+  "Elegoo/filament/Generic/Generic ABS-CF @Elegoo Centauri.json": {
+   "sha256": "1b6dea4f21ff670391a64256dbb6a00badeea571ee54e402b844471af4fb479b",
+   "size": 883
+  },
+  "Elegoo/filament/Generic/Generic ASA-CF @Elegoo Centauri.json": {
+   "sha256": "73f51d41b6659c47a398a9d9db2871b097d26234c460c483006914f8e34b5f89",
+   "size": 718
+  },
+  "Elegoo/filament/Generic/Generic PA @Elegoo.json": {
+   "sha256": "2990e4a25af136ff46cd13f4724cc368f87888dc0c94688ae8d80c40e16bcaac",
+   "size": 1794
+  },
+  "Elegoo/filament/Generic/Generic PA6-CF @Elegoo.json": {
+   "sha256": "a0c64c9c729889c8966ce058402915d64cceba9a57fefb2f76be9ebd924b3e1c",
+   "size": 1899
+  },
+  "Elegoo/filament/Generic/Generic PC @Elegoo.json": {
+   "sha256": "6142bf966bdb8068d6d5ee4b4f63f5a0a17cfad42101b43de29e801e84189884",
+   "size": 1660
+  },
+  "Elegoo/filament/Generic/Generic PC-CF @Elegoo.json": {
+   "sha256": "a1ddfae91f38ea55b8452c4f30226ee0a47ad0a26109ca3c489f52228591a67d",
+   "size": 1974
+  },
+  "Elegoo/filament/Generic/Generic PET @Elegoo Centauri.json": {
+   "sha256": "29093976561c1cd760ccea2e4e45954e1784a3cb087baf912b4a872c05e8be35",
+   "size": 1108
+  },
+  "Elegoo/filament/Generic/Generic PET-CF @Elegoo Centauri.json": {
+   "sha256": "e53a8b3504d56f79573745fd6ac2b6ee3bbf50c7c17686d494b69ec763e4c1be",
+   "size": 1494
+  },
+  "Elegoo/filament/Generic/Generic PETG-CF @Elegoo Centauri.json": {
+   "sha256": "99c5c823e64bbf8214c52f7a07146a9245c62bf1feca3f1b96537058b0d47268",
+   "size": 1498
+  },
+  "Elegoo/filament/Generic/Generic PLA @Elegoo Centauri.json": {
+   "sha256": "508c9a6c720ce92f42fc6dbf1b964e3a630de62fdd4914d1f633a7e6d1c86fba",
+   "size": 1314
+  },
+  "Elegoo/filament/fdm_filament_abs.json": {
+   "sha256": "76d1417fa6c1ecc5f14fdbd575b2c8c73fb704fcb6dbb07a1f23b2de50958529",
+   "size": 1160
+  },
+  "Elegoo/filament/fdm_filament_asa.json": {
+   "sha256": "19831a4f6167184b1dc38de04acd22e62208b659559b913555b28b3e7fcd26c2",
+   "size": 1160
+  },
+  "Elegoo/filament/fdm_filament_common.json": {
+   "sha256": "905b6882f138c64d28cd5a6615f5abb0eb079161340781600a7b09401f05f7c8",
+   "size": 2237
+  },
+  "Elegoo/filament/fdm_filament_pa.json": {
+   "sha256": "b25c826aa30d7b2d77c6ef0d643b5bcab1d3475a25b687bcbd15e218a77567da",
+   "size": 1197
+  },
+  "Elegoo/filament/fdm_filament_pc.json": {
+   "sha256": "3e3ef82bf9bca308eece2431d4600fc1aa22bfde975171b07acc22df7bc94d0b",
+   "size": 1168
+  },
+  "Elegoo/filament/fdm_filament_pet.json": {
+   "sha256": "1341558f4d88697af4dfc27ca7499166b61057a48b78ea05a89e481e434b792b",
+   "size": 1018
+  },
+  "Elegoo/filament/fdm_filament_pla.json": {
+   "sha256": "f867b1e209051427290b11cc2a085ed722643a47823f1827f820bbb6c7d2a08e",
+   "size": 1303
+  },
+  "Elegoo/filament/fdm_filament_tpu.json": {
+   "sha256": "945abd822da405a9a66da1acfc51e1881d941a774badc67e4448816cecc16ac7",
+   "size": 1275
+  },
+  "Elegoo/machine/ECC2/Elegoo Centauri Carbon 2 0.2 nozzle.json": {
+   "sha256": "e76ed1ef04517cbb7e22f8da51905e5a78fa3c8e82d3ed59cdf898e6aea463d3",
+   "size": 618
+  },
+  "Elegoo/machine/ECC2/Elegoo Centauri Carbon 2 0.4 nozzle.json": {
+   "sha256": "55022dd2e31aa634d39f205276113d4f74031c05c43c2804aaf89e5d9df281d9",
+   "size": 4270
+  },
+  "Elegoo/machine/ECC2/Elegoo Centauri Carbon 2 0.6 nozzle.json": {
+   "sha256": "d1b9a15e9675460eecf9b7d3fdd0796dc7423d0c745bcd1acf124a1fb2941c76",
+   "size": 618
+  },
+  "Elegoo/machine/ECC2/Elegoo Centauri Carbon 2 0.8 nozzle.json": {
+   "sha256": "dfee96818e9ce2fb2427a1290d65a3e140e350a935c3514100dd5f5dd2c8e8dd",
+   "size": 660
+  },
+  "Elegoo/machine/fdm_elegoo_3dp_001_common.json": {
+   "sha256": "305c5826b25413f8257d8dec529ac691d2f4bb899fb391dbebbec576d9dcc00b",
+   "size": 2581
+  },
+  "Elegoo/machine/fdm_machine_common.json": {
+   "sha256": "e082a9aeb989d1a364701e9cba7479b1d0173b1e1d41f3ba1dc005b16e9159f1",
+   "size": 2208
+  },
+  "Elegoo/process/ECC2/0.08mm Optimal @Elegoo CC2 0.2 nozzle.json": {
+   "sha256": "d8dd51a4b8d15dacd2c8a7c5252b01f973410073d99d478fee6c479646830f46",
+   "size": 271
+  },
+  "Elegoo/process/ECC2/0.10mm Standard @Elegoo CC2 0.2 nozzle.json": {
+   "sha256": "e0c11859ea5f1d1d79dc2c9b262d85c1d76d0b806c798c625aaa68811915000d",
+   "size": 663
+  },
+  "Elegoo/process/ECC2/0.12mm Draft @Elegoo CC2 0.2 nozzle.json": {
+   "sha256": "7c301d385984a473d095ac348fe0f09de19e5258b1ef72fc60d6fd6861e725ea",
+   "size": 231
+  },
+  "Elegoo/process/ECC2/0.12mm Fine @Elegoo CC2 0.4 nozzle.json": {
+   "sha256": "9ab4057ba3fae0830286f78a6cefc4b8886d6a3ab6093b947887e96688d4da2d",
+   "size": 361
+  },
+  "Elegoo/process/ECC2/0.14mm Extra Draft @Elegoo CC2 0.2 nozzle.json": {
+   "sha256": "3fe18f693e289bc8849b900ac389b69897c90894c56ff048f05b9d23ac4bbc0f",
+   "size": 237
+  },
+  "Elegoo/process/ECC2/0.16mm Extra Fine @Elegoo CC2 0.8 nozzle.json": {
+   "sha256": "160dc30ca50e1cf9c39b9891d1cb0677a1d610f25448185501ecef8e751c413e",
+   "size": 274
+  },
+  "Elegoo/process/ECC2/0.16mm Optimal @Elegoo CC2 0.4 nozzle.json": {
+   "sha256": "2cc349d641e662ad90b9a7a3aaf2f6f8324b1ace89b355983361662454856c40",
+   "size": 233
+  },
+  "Elegoo/process/ECC2/0.18mm Fine @Elegoo CC2 0.6 nozzle.json": {
+   "sha256": "385185e51a240841bcf85cf336f97d12012c9f33d6700ce1276d70083ae18097",
+   "size": 230
+  },
+  "Elegoo/process/ECC2/0.20mm Standard @Elegoo CC2 0.4 nozzle.json": {
+   "sha256": "dc728d993c79c49468c9f6febd568708cec5cb5301dddbf1e9d9d8c0336a51f6",
+   "size": 1150
+  },
+  "Elegoo/process/ECC2/0.20mm Strength @Elegoo CC2 0.4 nozzle.json": {
+   "sha256": "1abe407cb0ae762b022eb5c2e19c31fcef47d73bd5946f2cc68b5b9b0c074efe",
+   "size": 487
+  },
+  "Elegoo/process/ECC2/0.24mm Draft @Elegoo CC2 0.4 nozzle.json": {
+   "sha256": "a1f19fa3d0aca770b23f2cb0f5ba84d22aa07c930bc542fb28edea87a1ff6a16",
+   "size": 231
+  },
+  "Elegoo/process/ECC2/0.24mm Fine @Elegoo CC2 0.8 nozzle.json": {
+   "sha256": "fbb057a936fba4e09827d8d3cbe9ec9755eab94f5f270ccdcb5d367d7da078e6",
+   "size": 268
+  },
+  "Elegoo/process/ECC2/0.24mm Optimal @Elegoo CC2 0.6 nozzle.json": {
+   "sha256": "09b13482203d66899f2fbcfc538ec475706df4ae8d8c04cf3fa4fe8b8b817866",
+   "size": 233
+  },
+  "Elegoo/process/ECC2/0.28mm Extra Draft @Elegoo CC2 0.4 nozzle.json": {
+   "sha256": "1850fd6e9a2097579c6e7b4a723ae3360e5b7c0537baffb9f9092b643a8f584b",
+   "size": 237
+  },
+  "Elegoo/process/ECC2/0.30mm Standard @Elegoo CC2 0.6 nozzle.json": {
+   "sha256": "825a58ff5df2a1030131b079723b764aefbe23d52d3dcfea7707d595e953886d",
+   "size": 665
+  },
+  "Elegoo/process/ECC2/0.30mm Strength @Elegoo CC2 0.6 nozzle.json": {
+   "sha256": "f3ae026c209404d3642bd0554b7dfb0cd6ada9e4ab631995f3034e50e684f679",
+   "size": 420
+  },
+  "Elegoo/process/ECC2/0.32mm Optimal @Elegoo CC2 0.8 nozzle.json": {
+   "sha256": "da8ae5765ab73fc5f71f53e6606237a7145c94b171dd8149b2297856f0612cbc",
+   "size": 233
+  },
+  "Elegoo/process/ECC2/0.36mm Draft @Elegoo CC2 0.6 nozzle.json": {
+   "sha256": "be849bfdff24acb051c6cea07651781567314a2b186f65ed9933739ff3f8ba0a",
+   "size": 231
+  },
+  "Elegoo/process/ECC2/0.40mm Standard @Elegoo CC2 0.8 nozzle.json": {
+   "sha256": "45501e61b6e816e17922b919330619c3558fb54e19e9a6cfc255b5499ce816dc",
+   "size": 665
+  },
+  "Elegoo/process/ECC2/0.42mm Extra Draft @Elegoo CC2 0.6 nozzle.json": {
+   "sha256": "22ba73b727ace8bec1a41373f711db296f61b6b996d9d1bca3a2d47f4b1a865f",
+   "size": 237
+  },
+  "Elegoo/process/ECC2/0.48mm Draft @Elegoo CC2 0.8 nozzle.json": {
+   "sha256": "922f9847df06a860f046217214603e33de7e60f7b9334871428c7a9ee614f098",
+   "size": 231
+  },
+  "Elegoo/process/fdm_process_common.json": {
+   "sha256": "7188eb1901023c602c36928eab6d43cba3749629ce77f764578bf1e59f7daa9b",
+   "size": 2587
+  },
+  "Elegoo/process/fdm_process_elegoo_02010.json": {
+   "sha256": "57be83e81b8d6d94b108549b38596fa6207a2e5775248c4a26f46cbf60fd5095",
+   "size": 840
+  },
+  "Elegoo/process/fdm_process_elegoo_04020.json": {
+   "sha256": "36b40a1a5dd70653aa8b9363925f8da79974d1621c87c643ac1572d60cf2b974",
+   "size": 485
+  },
+  "Elegoo/process/fdm_process_elegoo_06030.json": {
+   "sha256": "1fe9a1338a33397179692fc0adbb07cdff319d0babe9c14153568924f1969208",
+   "size": 751
+  },
+  "Elegoo/process/fdm_process_elegoo_08040.json": {
+   "sha256": "ecb1669db75f29e328c9845788b9120f3f9f7b1fc0e782e8137562a163de3814",
+   "size": 782
+  },
+  "Elegoo/process/fdm_process_elegoo_common.json": {
+   "sha256": "91de78166ec474b5c5b34d56e764a97dc5d6349ad43ef65eed744b02254beac8",
+   "size": 2934
+  }
+ }
+}

@@ -1,0 +1,16 @@
+.venv/
+__pycache__/
+*.egg-info/
+.pytest_cache/
+profiles/
+*.bak-*
+spikes/captures/
+.superpowers/
+data/
+src/printhub/static/
+web/node_modules/
+web/*.tsbuildinfo
+
+# installer builds (packaging/build.ps1)
+/build/
+/dist/

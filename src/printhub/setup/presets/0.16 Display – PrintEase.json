@@ -1,0 +1,22 @@
+{
+ "from": "User",
+ "inherits": "0.20 Balanced – PrintEase",
+ "reduce_infill_retraction": "1",
+ "name": "0.16 Display – PrintEase",
+ "print_settings_id": "0.16 Display – PrintEase",
+ "instantiation": "true",
+ "version": "1.5.3.8",
+ "layer_height": "0.16",
+ "wall_generator": "arachne",
+ "top_shell_layers": "6",
+ "top_surface_pattern": "monotonicline",
+ "top_surface_speed": "30",
+ "top_surface_acceleration": "1000",
+ "outer_wall_speed": "60",
+ "outer_wall_acceleration": "2000",
+ "small_perimeter_speed": "50%",
+ "small_perimeter_threshold": "10",
+ "print_flow_ratio": "1",
+ "ironing_type": "no ironing",
+ "reduce_crossing_wall": "1"
+}
