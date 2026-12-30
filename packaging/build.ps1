@@ -64,7 +64,14 @@ try {
     Invoke-Tool { & "$py\python.exe" -I -c "import printhub.desktop, printhub.app, orcaslicer_mcp.server, win32gui, win32job; from printhub.app import STATIC_DIR as s; assert (s/'index.html').is_file()" }
     Get-ChildItem $py -Directory -Recurse -Filter __pycache__ | Remove-Item -Recurse -Force
     # compiled here, or the first start on a new PC takes over ten seconds with nothing on screen
-    Invoke-Tool { & "$py\python.exe" -I -m compileall -q -j 4 --invalidation-mode unchecked-hash "$py\Lib" }
+    # -s leaves this PC's folder names out of the compiled files
+    Invoke-Tool { & "$py\python.exe" -I -B -m compileall -q -f -j 4 -s $app --invalidation-mode unchecked-hash "$py\Lib" }
+    # unused, and they hold this PC's folder names too
+    Remove-Item -Recurse -Force "$py\Scripts"
+    Get-ChildItem $site -Recurse -Filter direct_url.json | Remove-Item -Force
+    $me = [regex]::Escape($root)
+    $left = Get-ChildItem $app -Recurse -File | Where-Object { [IO.File]::ReadAllText($_.FullName, [Text.Encoding]::GetEncoding(28591)) -match $me }
+    if ($left) { throw "This PC's folder names are in: $($left.FullName -join ', ')" }
     $mb = [int]((Get-ChildItem $app -Recurse -File | Measure-Object Length -Sum).Sum / 1MB)
     Write-Host "App folder: $app ($mb MB)"
     if ($PayloadOnly) { return }
