@@ -48,6 +48,9 @@ send files to it. Whatever it makes lands in your library, with the 3D preview, 
 PowerShell. For Claude Desktop, paste the copied text into its settings file.
 [The steps](docs/INSTALL.md#connect-an-ai-assistant)
 
+**Make it good at this printer:** there's a free CC2 skill that teaches your AI what to check, which settings to start from
+and what colours really cost. [The AI guide](docs/AI.md) has the skill, more things to ask and every tool.
+
 ## Couch to print
 
 ![Find a model, match colours, tune it, check the layers](docs/images/print.jpg)

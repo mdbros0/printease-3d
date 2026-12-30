@@ -39,6 +39,8 @@ On that PC, open *Me > Settings > Connect your AI*:
 Then ask it something like "what is my printer doing?". It can slice, send files to the printer and read its status. It
 can't start, heat or move the printer. PrintEase 3D has to be running.
 
+[The AI guide](AI.md) has more things to ask, and a CC2 skill that teaches your AI this printer.
+
 If you'd rather type it yourself, this is the Claude Code command for the usual folder. Keep the quotes around `--`:
 
 ```powershell
