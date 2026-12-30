@@ -2,6 +2,8 @@
 
 The repo holds two parts: the MCP server (`src/orcaslicer_mcp`, from
 [BeMuCa/OrcaSlicer-mcp](https://github.com/BeMuCa/OrcaSlicer-mcp)) and the app (`src/printhub` and `web`).
+The app's code is called `printhub`, its original name. Some files, settings and Home Assistant sensors keep that name so
+that updates don't break existing installs.
 
 ## OrcaSlicer MCP server
 

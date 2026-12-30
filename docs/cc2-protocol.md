@@ -1,4 +1,4 @@
-# Elegoo CC2 LAN protocol: verified notes (PrintHub Phase 0)
+# Elegoo CC2 LAN protocol: verified notes
 
 Printer: Centauri Carbon 2, **firmware `02.01.01.13`** (ota_version, read 2026-12-06; the
 spec's 01.03.02.36 is out of date), protocol_version `1.0.0`, LAN Only.
@@ -58,7 +58,7 @@ danielcherubini/elegoo-homeassistant (docs/CC2_PROTOCOL.md, cc2/const.py), bjan/
 - **Registrations outlive the TCP connection ✔:** after closing both probe clients the printer
   kept refusing new ones (`too many clients`) with only OE's socket open. There is no
   unregister call. Consequence: a connect-per-call client (today's MCP `mqtt_call`) burns a
-  slot every call; PrintHub must hold **one long-lived session** and the MCP must go through it.
+  slot every call; PrintEase 3D must hold **one long-lived session** and the MCP must go through it.
   **Slot hold time: ~1–3 min.** Probes closed ~16:22–16:23; refused at ~16:23:30; a new
   client registered at 16:26:08. Likely tied to the missing PING (keepalive timeout), so a
   client that disconnects cleanly still holds its slot until the printer times it out.
@@ -82,13 +82,13 @@ No CANVAS data in 1002, but **6000 pushes do carry `canvas_info` deltas** (seen 
 
 | Method | Name | Params | Status |
 |---|---|---|---|
-| 1042 | camera enable | `{"enable":true}` | ✔ → `{error_code:0, url:"http://192.168.1.50:8080/?action=stream"}`. **OctoEverywhere sends it every 30 s**, the Elegoo app on open; camera worked without it in our probe, but PrintHub sends it on connect and every 30 s while anyone watches |
+| 1042 | camera enable | `{"enable":true}` | ✔ → `{error_code:0, url:"http://192.168.1.50:8080/?action=stream"}`. **OctoEverywhere sends it every 30 s**, the Elegoo app on open; camera worked without it in our probe, but PrintEase 3D sends it on connect and every 30 s while anyone watches |
 | 1001 | attributes | `{}` | ✔ same fields as `/system/info` (no `max_video_connections` on this firmware) |
 | 1002 | status | `{}` | ✔ |
 | 1020 | start print | `{storage_media:"local", filename, config{delay_video, printer_check, print_layout:"A", bedlevel_force, slot_map:[{t, canvas_id, tray_id}]}}` | ✔ 2026-12-06 with `slot_map [{t:0, canvas_id:0, tray_id:3}]` (tray_id 0-based: 3 = slot 4): reply `{error_code:0}` at once; status 2 with sub 1405 (bed preheat, nozzle 140) → 1045 (nozzle to print temp) → 2075 printing after ~6.7 min (incl. filament load); push `canvas_info.active_tray_id: 3` confirms the mapped slot. Multi-tool map ✔ 2026-12-07 (4 tools, trays 3/0/2/1). `delay_video:true` ✔ 2026-12-07: the printer records frames (history entry, 4 s, size 0, status 0 or blank) and builds the video only when Export is pressed (status 1 = generating, 2 = ready). How to trigger Export over the protocol is not known yet. `bedlevel_force:true` untested |
 | 1021 / 1023 | pause / resume | `{}` | ✔ 2026-12-06 both work over LAN (despite orchard). Pause: sub 2501 pausing at once → 2502 paused; reply `{error_code:0}` only **when paused** (4.1 s). Resume: sub 2401 resuming at once → 2402 → 2075 printing; reply only **when resumed** (18.2 s). Machine status stays 2 throughout. Replies are slow by design: allow 90 s and show the 25xx/24xx sub-status as progress |
 | 1022 | stop | `{}` | ✔ 2026-12-06: sub 2503 stopping at once, `print_status.state` "cancelled" (+ `total_duration`), sub 2504 stopped, reply `{error_code:0}` when stopped (8.7 s), then idle (status 1, sub 0); both heater targets 0 |
-| 1026 | home | `{"homed_axes":"xyz"}` | ✔ also single axis `{"homed_axes":"y"}` (Elegoo app). 2026-12-06 (works over LAN): reply `{error_code:0}` within 3 s (before motion ends); status 10 homing, sub 1045 (nozzle preheat) → 1066 (homing) → idle with sub 2802 after ~40 s; `tool_head.homed_axes` "" → "xy" → "xyz"; ends at x52.5 y264 z5.04. **Side effect: homing preheats the nozzle to 140 °C and leaves the target at 140 after it finishes** (Z home confirmed from cold 2026-12-06; X/Y-only home also runs sub 1045, and a second homing pass, sub 2801, can follow ~20 s later). PrintHub turns the nozzle off once idle has held 15 s, if it was off before the home |
+| 1026 | home | `{"homed_axes":"xyz"}` | ✔ also single axis `{"homed_axes":"y"}` (Elegoo app). 2026-12-06 (works over LAN): reply `{error_code:0}` within 3 s (before motion ends); status 10 homing, sub 1045 (nozzle preheat) → 1066 (homing) → idle with sub 2802 after ~40 s; `tool_head.homed_axes` "" → "xy" → "xyz"; ends at x52.5 y264 z5.04. **Side effect: homing preheats the nozzle to 140 °C and leaves the target at 140 after it finishes** (Z home confirmed from cold 2026-12-06; X/Y-only home also runs sub 1045, and a second homing pass, sub 2801, can follow ~20 s later). PrintEase 3D turns the nozzle off once idle has held 15 s, if it was off before the home |
 | 1027 | move | `{"axes":"x\|y\|z","distance":±mm}` relative | ✔ z+10 by us; Elegoo app sends x+10, y-10, z±10 the same way (negative = other direction). Reply in 0.1 s, no preheat, stays idle. Gate requires homed + idle and clamps to the bed volume |
 | 1028 | set temps | `{"extruder":C, "heater_bed":C}` (either key alone also works: app sent `{"heater_bed":45}`) | ✔ 2026-12-06 (works over LAN despite orchard saying disabled): 150/40 → `{error_code:0}`, targets set at once; nozzle 22→119 °C in 21 s (~4.7 °C/s), bed 21→25 °C in 21 s. `{extruder:0, heater_bed:0}` → targets 0 at once; nozzle overshot to 130 °C from thermal lag, then cooled. Chamber key (`box`?) untested |
 | 1029 | light | `{"power":0\|1}` | ✔ 2026-12-06: reply `{error_code:0}` in ~15–20 ms; push `{led:{status}}` on `api_status` within 1 s; 1002 confirms. `brightness` form not needed/untested |
@@ -139,7 +139,7 @@ No CANVAS data in 1002, but **6000 pushes do carry `canvas_info` deltas** (seen 
 - Start options still to verify: `delay_video: true` produces a timelapse, `bedlevel_force: true`
   levels first.
 - **Verified 2026-12-07 (4-colour MakerWorld "Test Pyramid", 148 layers, 25 min):**
-  - `gcode_move.extruder` is a monotonic "filament pushed so far (mm)" counter: PrintHub's summed increments never
+  - `gcode_move.extruder` is a monotonic "filament pushed so far (mm)" counter: PrintEase 3D's summed increments never
     hit `MAX_STEP_MM` and gave 2436 mm (7.27 g by the 1.75 mm / 1.24 g/cm3 formula) against about 2116 mm
     (6.31 g) in the slice estimate, so the counter reads about 15% high (probably purge/flush and retractions).
     Use it for the live "filament used" figure only; spool deductions use the slice's per-tool grams, prorated
@@ -152,14 +152,14 @@ No CANVAS data in 1002, but **6000 pushes do carry `canvas_info` deltas** (seen 
 
 ## Timelapse render without Export (added 2026-12-08, from the community protocol doc, NOT yet verified on this printer/firmware 02.01.01.13)
 
-Method **1051** `{"url": "picture/<name><ts>"}` (the `time_lapse_video_url` of a 1036 entry with `time_lapse_video_status` 1) renders the MP4 from the recorded frames, so nobody has to press Export. Reply is an ack only; `machine_status.status` goes 1 -> 12 -> 1, then 1036 shows status 2 and `video/<name>.mp4`. Only the `picture/` form may be sent (the firmware appends `.mp4`); the render removes the frames, so it can run once per print. PrintHub sends it automatically (`src/printhub/timelapse.py`) when a completed print leaves the printer idle, and from the Make video buttons (`POST /api/timelapses/{name}/render`); never during a print. Source: danielcherubini/elegoo-homeassistant docs/CC2_PROTOCOL.md (measured there on fw 02.01.01.07).
+Method **1051** `{"url": "picture/<name><ts>"}` (the `time_lapse_video_url` of a 1036 entry with `time_lapse_video_status` 1) renders the MP4 from the recorded frames, so nobody has to press Export. Reply is an ack only; `machine_status.status` goes 1 -> 12 -> 1, then 1036 shows status 2 and `video/<name>.mp4`. Only the `picture/` form may be sent (the firmware appends `.mp4`); the render removes the frames, so it can run once per print. PrintEase 3D sends it automatically (`src/printhub/timelapse.py`) when a completed print leaves the printer idle, and from the Make video buttons (`POST /api/timelapses/{name}/render`); never during a print. Source: danielcherubini/elegoo-homeassistant docs/CC2_PROTOCOL.md (measured there on fw 02.01.01.07).
 
 ## From elegoo-homeassistant docs (added 2026-12-09, NOT verified on this printer)
 
 Source: `danielcherubini/elegoo-homeassistant` `docs/CC2_PROTOCOL.md` (ideas and facts only, no code copied).
 - Names for `exception_status` (109 filament runout, 1026 no bed mesh) and API `error_code` (1009 busy, 1021 file not found,
   9004 upload checksum, ...) are in `EXCEPTION_NAMES` / `API_ERROR_NAMES` in `cc2/state.py`; used in error events and PrinterError text.
-- Machine status 15 = power loss recovery (firmware resumes by itself); PrintHub now sends a notification on entering it.
+- Machine status 15 = power loss recovery (firmware resumes by itself); PrintEase 3D now sends a notification on entering it.
 - **Bed levelling**: they say `printer_check` is the real switch (ElegooSlicer sends it every job; omit it and the printer decided to
   level for 196 s). We send `printer_check: true` always and toggle `bedlevel_force`. Needs one supervised print to settle.
 - Status field `canvas_locked_rotor` (encoder stall) exists in their field list; we do not read it yet.
@@ -168,7 +168,7 @@ Source: `danielcherubini/elegoo-homeassistant` `docs/CC2_PROTOCOL.md` (ideas and
   1038 removes only the history row. The printer clock can be hours off (factory CST).
 - `canvas_locked_rotor`, `canvas_wrap_filament` (tangle) and `canvas_nozzle_fan_off` are Klipper-internal: their capture showed the
   printer's middleware does NOT publish them over MQTT, so a jam alert from them is not possible.
-- PrintHub now matches history rows to timelapses with the printer-clock offset removed, and probes a video with a short
+- PrintEase 3D now matches history rows to timelapses with the printer-clock offset removed, and probes a video with a short
   timeout before downloading it (`PrinterHttp.exists`).
 - **2026-12-09: the Bed levelling toggle now sets `printer_check`** (default ON, which is what the printer did before). OFF sends
   `printer_check: false` and is meant to skip levelling and use the saved mesh. UNVERIFIED: confirm on the next print with the toggle
