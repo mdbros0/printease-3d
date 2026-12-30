@@ -12,7 +12,8 @@ const round = "grid h-11 w-11 shrink-0 place-items-center rounded-full bg-raised
 function Control({ s, value, onChange }: { s: SettingSpec; value: unknown; onChange: (v: unknown) => void }) {
   if (s.kind === "toggle") return <Toggle label={s.label} on={!!value} onChange={() => onChange(!value)} />;
   if (s.kind === "choice") {
-    if (s.choices.length <= 3) {
+    // buttons only where they fit beside the name on a phone
+    if (s.choices.length <= 3 && s.choices.reduce((n, [, label]) => n + label.length, 0) <= 24) {
       return (
         <div role="radiogroup" aria-label={s.label} className="flex rounded-[12px] bg-raised p-1">
           {s.choices.map(([id, label]) => (
@@ -116,10 +117,12 @@ function Presets({ process, overrides, preset, onApply }: {
 }
 
 /** Every setting, grouped, over the chosen preset. `values` is the user's overrides; unset settings show the preset's value. */
-export function AdvancedSheet({ spec, values, preset, process, open, group, hidden = [], onChange, onReset, onApplyPreset, onClose }: {
+export function AdvancedSheet({ spec, values, preset, process, open, group, hidden = [], marks = false, onChange, onReset, onApplyPreset, onClose }: {
   spec: SettingsSpec; values: SettingValues; preset: SettingValues; process: string; open: boolean; group?: string;
   /** setting ids that would do nothing for this print */
   hidden?: string[];
+  /** the plate has painted supports in use, so "Painted only" makes sense */
+  marks?: boolean;
   onChange: (id: string, value: unknown) => void; onReset: () => void; onApplyPreset: (p: Preset) => void; onClose: () => void;
 }) {
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
@@ -132,6 +135,8 @@ export function AdvancedSheet({ spec, values, preset, process, open, group, hidd
     if (critical && id === "support_style" && v !== "trees") onChange("support_coverage", "auto");
     onChange(id, v);
   };
+  const offered = (s: SettingSpec): SettingSpec => s.id !== "support_coverage" || marks || eff.support_coverage === "painted" ? s
+    : { ...s, choices: s.choices.filter(([id]) => id !== "painted") };
   const n = countOverrides(values, preset);
   const toggle = (id: string) => setExpanded((s) => { const c = new Set(s); if (c.has(id)) c.delete(id); else c.add(id); return c; });
 
@@ -167,7 +172,7 @@ export function AdvancedSheet({ spec, values, preset, process, open, group, hidd
                         <div className="flex min-h-11 items-center justify-between gap-3">
                           <span className="min-w-0 text-sm">{s.label}
                             {s.help && <span className="block text-xs text-muted">{s.help}</span>}</span>
-                          <Control s={s} value={eff[s.id]} onChange={(v) => change(s.id, v)} />
+                          <Control s={offered(s)} value={eff[s.id]} onChange={(v) => change(s.id, v)} />
                         </div>
                         {s.id === "brim_type" && eff[s.id] === "auto_brim" && (
                           <p className="mt-1 text-xs text-warn">Auto may add no brim at all: OrcaSlicer decides per part. Pick Outer only to be sure.</p>

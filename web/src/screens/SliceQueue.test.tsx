@@ -58,3 +58,31 @@ describe("Library slicing banner", () => {
     expect(screen.queryByRole("button", { name: "Open the slicing queue" })).not.toBeInTheDocument();
   });
 });
+
+describe("combines in the slicing queue", () => {
+  const job = (id: string, name: string, running: boolean) => ({ id, name, running, plates: 3, model_id: "m1", plate: 1 });
+  afterEach(() => { location.hash = ""; });
+
+  it("shows which one runs and which waits, next to the slices", () => {
+    render(<SliceQueue rows={[run]} combining={[job("x", "Head – combined", true), job("y", "Rock – combined", false)]}
+      onChanged={() => {}} onBack={() => {}} onOpenModel={() => {}} />);
+    expect(screen.getByText("3 in the queue")).toBeInTheDocument();
+    expect(screen.getByText("Head – combined").closest("li")).toHaveTextContent("3 plates · Combining…");
+    expect(screen.getByText("Rock – combined").closest("li")).toHaveTextContent("3 plates · Waiting");
+    expect(screen.queryByText("Nothing slicing")).toBeNull();
+  });
+
+  it("has a banner of its own when nothing slices, and the library reloads when it is done", async () => {
+    const table: Record<string, { body: unknown }> = { "GET /api/library/models": { body: [] }, "GET /api/slices/active": { body: [] },
+      "GET /api/library/combining": { body: [job("x", "Head – combined", true)] } };
+    const calls = mockApi(table);
+    render(<Library status={null} />);
+    const banner = await screen.findByRole("button", { name: "Open the slicing queue" });
+    expect(banner).toHaveTextContent("Combining Head – combined");
+    const loads = () => calls.filter((c) => c.url === "/api/library/models").length;
+    const before = loads();
+    table["GET /api/library/combining"] = { body: [] };
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Open the slicing queue" })).toBeNull(), { timeout: 5000 });
+    await waitFor(() => expect(loads()).toBeGreaterThan(before));
+  }, 10000);
+});

@@ -184,7 +184,7 @@ def library_set_suggested_settings(model_id: str, process: str = "", overrides: 
     answers with the problem if one is wrong): layer_height, initial_layer_print_height, wall_loops,
     sparse_infill_density (0-100), sparse_infill_pattern, top_shell_layers, bottom_shell_layers,
     ironing_type, top_surface_pattern, seam_position, supports (true/false), support_style
-    (grid|snug|trees), support_material (model|1-4), support_threshold_angle, support_top_z_distance,
+    (grid|snug|trees), support_coverage (auto|critical|painted: only where the designer painted), support_material (model|1-4), support_threshold_angle, support_top_z_distance,
     support_on_build_plate_only, brim_type, brim_width, skirt_loops, speed_pct (50-150),
     wall_generator, reduce_infill_retraction (true/false), infill_combination (true/false),
     reduce_crossing_wall (true/false). The old keys still work: infill_pct, walls, supports "off"|"normal"|"tree",

@@ -1,19 +1,20 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { autoSliceOn } from "../autoslice";
-import { Box, Check, ChevronRight, LayoutGrid, ListChecks, LoaderCircle, Scissors, SlidersHorizontal, Wrench, Grid3x3, RotateCw } from "lucide-react";
+import { Box, Check, ChevronRight, LayoutGrid, ListChecks, LoaderCircle, Scissors, SlidersHorizontal, Wrench, Grid3x3, RotateCw, Paintbrush } from "lucide-react";
 import { AdvancedSheet } from "../components/AdvancedSheet";
 import { ActionBar, Banner, Button, CARD, FIELD, ICON, ICON_SM, LABEL, pillPrimary, SectionHeading, Segmented, Toggle } from "../components/ui";
 import { fileTools } from "../colourPlan";
-import { loadFlat, loadParts, namedParts, type PartsFile } from "../editor/parts";
+import { loadFlat, loadMarks, loadParts, namedParts, type Marks, type PartsFile } from "../editor/parts";
 import { AddModelSheet } from "../editor/AddModelSheet";
 import { Editor } from "../editor/Editor";
 import { PartsSheet } from "../editor/PartsSheet";
 import { addModelEntry, copyGroups, modelOf, removeModel, resetCopies, setCopyCount, withCopies } from "../editor/copies";
 import { PlateView, type PartEdit as PlateEdit } from "../editor/PlateView";
 import {
-  arrangeParts, partsUrl, startSlice, type Model, type PartEdit, type SliceRequest, type SliceRow,
+  arrangeParts, flatMarksUrl, marksUrl, partsUrl, startSlice, type Model, type PartEdit, type SliceRequest, type SliceRow,
 } from "../library";
 import { api } from "../api";
+import { useAway } from "../away";
 import { anySmall, countOverrides, diffOverrides, effective, groupSummary, hiddenSettings, processChoices, SMALL_BRIM_MM, SMALL_PART_MM } from "../settings";
 import type { PrinterState } from "../types";
 import { useDesktop } from "../useDesktop";
@@ -36,13 +37,14 @@ function SavedHint({ at }: { at: number }) {
   return <p role="status" className={`-mb-3 flex h-4 items-center justify-end gap-1 text-xs text-faint transition-opacity ${show ? "opacity-100" : "opacity-0"}`}>{show ? <><Check {...ICON_SM} />Saved</> : ""}</p>;
 }
 
-function Row({ icon, title, sub, onOpen, trailing }: { icon: ReactNode; title: string; sub: string; onOpen?: () => void; trailing?: ReactNode }) {
+/** `wrap`: a sentence under the title that must be readable in full on a phone. */
+function Row({ icon, title, sub, wrap, onOpen, trailing }: { wrap?: boolean; icon: ReactNode; title: string; sub: string; onOpen?: () => void; trailing?: ReactNode }) {
   const body = (
     <>
       <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-raised text-muted">{icon}</span>
       <span className="min-w-0 flex-1 text-left">
         <span className="block text-sm font-semibold">{title}</span>
-        <span className="block truncate text-xs text-muted">{sub}</span>
+        <span className={`block text-xs text-muted ${wrap ? "" : "truncate"}`}>{sub}</span>
       </span>
     </>
   );
@@ -50,7 +52,7 @@ function Row({ icon, title, sub, onOpen, trailing }: { icon: ReactNode; title: s
     <div className="flex min-h-14 items-center gap-3 rounded-[16px] bg-raised/50 px-3">
       {onOpen
         ? <button type="button" aria-label={/settings$/i.test(title) ? title : `${title} settings`} onClick={onOpen} className="flex min-h-14 min-w-0 flex-1 items-center gap-3">{body}</button>
-        : <div className="flex min-h-14 min-w-0 flex-1 items-center gap-3">{body}</div>}
+        : <div className={`flex min-h-14 min-w-0 flex-1 items-center gap-3 ${wrap ? "py-2.5" : ""}`}>{body}</div>}
       {trailing}
     </div>
   );
@@ -123,6 +125,9 @@ export function PrintSetup({ model, plate, status, onSliced, together, onTogethe
   }, [setup.ready, smallPlate]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const eff = effective(values.overrides, base);
+  // "Painted only" with the painted supports switched off: the slicer makes automatic ones
+  const noPaint = !values.keepMarks && eff.support_coverage === "painted";
+  if (noPaint) eff.support_coverage = "auto";
   const n = countOverrides(values.overrides, base);
   const presetLayer = setup.preset.layer_height;
   const layerChanged = presetLayer != null && eff.layer_height != null && Math.abs(Number(eff.layer_height) - Number(presetLayer)) > 1e-6;
@@ -209,6 +214,26 @@ export function PrintSetup({ model, plate, status, onSliced, together, onTogethe
     if (file) setup.patch({ parts: withColours(listOf(edits), { [oid]: t }) });
   }
   const onPlate = [...new Set((values.parts ?? []).map((e) => modelOf(e.id)).filter(Boolean) as string[])];
+  const hasMarks = !!plateInfo.support_marks || onPlate.some((m) => added[m]?.support_marks);
+  const showMarks = hasMarks && supportsOn && values.keepMarks;   // drawn while the slicer will use them
+  const markUrls = JSON.stringify(showMarks ? [
+    ...(plateInfo.support_marks ? [["", marksUrl(model.id, plate)]] : []),
+    ...onPlate.filter((m) => added[m]?.support_marks).map((m) => [m, flatMarksUrl(m)])] : []);
+  const [markFiles, setMarkFiles] = useState<Record<string, PartsFile>>({});   // by address, so switching them off and on is instant
+  useEffect(() => {
+    let live = true;
+    for (const [, url] of JSON.parse(markUrls) as [string, string][]) {
+      if (!markFiles[url]) loadMarks(url).then((f) => live && setMarkFiles((a) => ({ ...a, [url]: f })), (e) => console.error("painted supports failed", e));
+    }
+    return () => { live = false; };
+  }, [markUrls]); // eslint-disable-line react-hooks/exhaustive-deps
+  const marks = useMemo(() => {
+    const got = (JSON.parse(markUrls) as [string, string][]).filter(([, url]) => markFiles[url]);
+    if (!got.length) return null;
+    const out: Marks = { added: {} };
+    for (const [m, url] of got) { if (m) out.added[m] = markFiles[url]; else out.base = markFiles[url]; }
+    return out;
+  }, [markUrls, markFiles]);
   const joined = useRef(false);
   useEffect(() => {
     if (joined.current || !together?.length || !file || !values.process) return;
@@ -231,6 +256,7 @@ export function PrintSetup({ model, plate, status, onSliced, together, onTogethe
       slots: plan.slots as Record<string, number>, bed_level: values.bedLevel, plate_type: values.plateType,
       profiles: Object.fromEntries(Object.entries(values.profiles).filter(([t]) => usedTrays.includes(Number(t))).map(([t, n]) => [String(t), n])),
     };
+    if (hasMarks) body.keep_support_marks = values.keepMarks;
     if (isStl && values.orient) body.orient = true;   // only sent when on, like the server stores it
     if (edited && file) {
       body.parts = withColours(listOf(edits));
@@ -238,15 +264,18 @@ export function PrintSetup({ model, plate, status, onSliced, together, onTogethe
     return body;
   }
 
+  const { here, finished: finishedAway } = useAway();
   /** Every loose piece as its own part of a new model, which opens; this model stays as it is. */
   async function split() {
     setSplitting({ busy: true, error: "" });
     try {
       const r = await api<{ model: Model }>(`/api/library/models/${model.id}/plates/${plate}/split`, { method: "POST", json: { process: values.process } });
+      if (!here.current) { finishedAway(`${r.model.name} is in your library`); return; }
       setSplitting({ busy: false, error: "" });
       setParts(false);
       onOpenModel?.(r.model.id);
     } catch (e) {
+      if (!here.current) { finishedAway(`Split failed: ${(e as Error).message}`, "error"); return; }
       setSplitting({ busy: false, error: (e as Error).message });
     }
   }
@@ -278,7 +307,7 @@ export function PrintSetup({ model, plate, status, onSliced, together, onTogethe
   const adv = [groupSummary("quality", eff), groupSummary("strength", eff)].filter(Boolean).join(" · ");
 
   const plateView = file
-    ? <PlateView parts={file.parts} meshes={file} filamentColours={filamentColours} edits={edits} />
+    ? <PlateView parts={file.parts} meshes={file} filamentColours={filamentColours} edits={edits} marks={marks} />
     : <PlateLoading failed={partsFailed} onRetry={() => setPartsTry((n) => n + 1)} />;
   const controls = (
     <div className="space-y-5" data-testid={desktop ? "controls-column" : undefined}>
@@ -365,8 +394,11 @@ export function PrintSetup({ model, plate, status, onSliced, together, onTogethe
 
       <DesignerSettings spec={spec} preset={preset} designer={designer} mine={values.overrides} on={values.useDesigner}
         onToggle={() => setup.patch({ useDesigner: !values.useDesigner })} />
-      <Row icon={<Wrench {...ICON} />} title="Supports" sub={groupSummary("support", eff)} onOpen={() => setSheet({ group: "support" })}
+      <Row icon={<Wrench {...ICON} />} title="Supports" sub={groupSummary("support", eff) + (hasMarks && !supportsOn ? " · has painted supports" : "")} onOpen={() => setSheet({ group: "support" })}
         trailing={<Toggle label="Supports" on={supportsOn} onChange={() => setup.setOverride("supports", !supportsOn)} />} />
+      {hasMarks && supportsOn && <Row icon={<Paintbrush {...ICON} />} title="Use designer's painted supports" wrap
+        sub="This model has hand-painted support areas"
+        trailing={<Toggle label="Use designer's painted supports" on={values.keepMarks} onChange={() => setup.patch({ keepMarks: !values.keepMarks })} />} />}
       {smallPlate && brimOn && (
         <div role="status" className="flex items-center gap-3 rounded-[16px] bg-accent/10 px-3 py-2.5 text-sm">
           <span className="min-w-0 flex-1">
@@ -403,10 +435,11 @@ export function PrintSetup({ model, plate, status, onSliced, together, onTogethe
       <AddModelSheet open={adding.open} busy={!!adding.busy} error={adding.error} current={model} onPlate={onPlate} onAdd={(ms) => void addModels(ms)} onClose={() => setAdding({ open: false })} />
       {file && editing && (
         <Editor file={file} edits={edits} onChange={setEdits} partId={editing} onClose={() => setEditing(null)}
-          onArrange={() => void arrange()} arranging={arranging} filamentColours={filamentColours} />
+          onArrange={() => void arrange()} arranging={arranging} filamentColours={filamentColours} marks={marks} />
       )}
-      <AdvancedSheet open={!!sheet} group={sheet?.group} spec={spec} values={values.overrides} preset={base} process={values.process}
-        hidden={hiddenSettings(eff, usedTrays)}
+      <AdvancedSheet open={!!sheet} group={sheet?.group} spec={spec} preset={base} process={values.process}
+        values={noPaint ? { ...values.overrides, support_coverage: "auto" } : values.overrides}
+        hidden={hiddenSettings(eff, usedTrays)} marks={hasMarks && values.keepMarks}
         onChange={setup.setOverride} onReset={setup.reset} onApplyPreset={setup.applyPreset} onClose={() => setSheet(null)} />
     </div>
   );

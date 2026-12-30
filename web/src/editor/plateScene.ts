@@ -3,7 +3,8 @@ import {
   PerspectiveCamera, Plane, PlaneGeometry, MeshBasicMaterial, Raycaster, Scene, Vector2, Vector3, WebGLRenderer,
 } from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import type { PartInfo, PartsFile } from "./parts";
+import { isMarkBox, isSupportHere, marksOf, type Marks, type PartInfo, type PartsFile } from "./parts";
+import { MARK_COLOURS } from "./markColours";
 import { onDark } from "../preview/palette";
 
 export const BED = 256;
@@ -125,7 +126,52 @@ export class PlateScene {
   /** Show skipped parts as faint ghosts instead of hiding them. */
   setGhosts(on: boolean) { this.ghosts = on; this.restyle(); }
 
+  private marks: { mesh: Mesh; id: string }[] = [];
+  /** Tint the faces the designer painted for support, and show the enforcer and blocker boxes. */
+  setMarks(marks: Marks | null) {
+    for (const { mesh } of this.marks) {
+      mesh.removeFromParent();
+      mesh.geometry.dispose();
+      (mesh.material as MeshLambertMaterial).dispose();
+    }
+    this.marks = [];
+    for (const [id, parent] of marks ? this.meshes : []) {
+      const m = marksOf(marks!, id);
+      if (!m) continue;
+      for (const box of [false, true]) {
+        const mesh = this.markMesh(m.file, m.part, box);
+        if (!mesh) continue;
+        parent.add(mesh);
+        this.marks.push({ mesh, id });
+      }
+    }
+    this.restyle();
+  }
+
+  private markMesh(file: PartsFile, p: PartInfo, box: boolean): Mesh | null {
+    const at: number[] = [];
+    for (let i = p.offset; i < p.offset + p.count; i++) if (isMarkBox(file.colours[i]) === box) at.push(i);
+    if (!at.length) return null;
+    const pos = new Float32Array(at.length * 9), colours = new Float32Array(at.length * 9);
+    const yes = new Color(MARK_COLOURS.support), no = new Color(MARK_COLOURS.none);
+    at.forEach((t, i) => {
+      pos.set(file.positions.subarray(t * 9, t * 9 + 9), i * 9);
+      const c = isSupportHere(file.colours[t]) ? yes : no;
+      for (let v = 0; v < 3; v++) colours.set([c.r, c.g, c.b], i * 9 + v * 3);
+    });
+    const geo = new BufferGeometry();
+    geo.setAttribute("position", new BufferAttribute(pos, 3));
+    geo.setAttribute("color", new BufferAttribute(colours, 3));
+    geo.computeVertexNormals();
+    // the paint lies on the model's own faces: pulled about half a millimetre to the front so it always shows
+    const mesh = new Mesh(geo, new MeshLambertMaterial({ vertexColors: true, side: DoubleSide,
+      ...(box ? { transparent: true, opacity: 0.35, depthWrite: false } : { polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -100 }) }));
+    mesh.frustumCulled = false;
+    return mesh;
+  }
+
   private restyle() {
+    for (const { mesh, id } of this.marks) mesh.visible = this.edits[id]?.include ?? true;
     for (const [pid, mesh] of this.meshes) {
       const include = this.edits[pid]?.include ?? true;
       const mat = mesh.material as MeshLambertMaterial;
@@ -233,6 +279,7 @@ export class PlateScene {
     this.canvas.removeEventListener("pointercancel", this.onCancel);
     this.controls.removeEventListener("change", this.requestRender);
     this.controls.dispose();
+    for (const { mesh } of this.marks) { mesh.geometry.dispose(); (mesh.material as MeshLambertMaterial).dispose(); }
     for (const e of this.extras) e.dispose();
     this.renderer.dispose();
     this.renderer.forceContextLoss();

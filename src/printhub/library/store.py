@@ -15,8 +15,8 @@ from pathlib import Path
 
 from printhub.db import now_iso
 from printhub.library.presets import PlateSetups
-from printhub.library.parts import build_parts_files, draw_3mf, write_parts_file
-from printhub.library.threemf import ModelInfo, read_model_file
+from printhub.library.parts import build_parts_files, draw_3mf, write_marks_file, write_parts_file
+from printhub.library.threemf import ModelInfo, read_model_file, read_support_marks
 
 log = logging.getLogger(__name__)
 _ID_RE = re.compile(r"^[0-9a-f]{12}$")
@@ -167,6 +167,43 @@ class Library:
     def info(self, model: dict) -> ModelInfo | None:
         return ModelInfo.from_json(model["info"]) if model.get("info") else None
 
+    def has_support_marks(self, model_id: str, plate: int | None = None) -> bool:
+        """Whether a plate (default the first) has the designer's support marks; a model not checked yet is checked now."""
+        model = self.get(model_id)
+        info = self.info(model) if model else None
+        if info is None or not info.plates:
+            return False
+        pl = info.plates[0] if plate is None else info.plate(plate)
+        if pl.support_marks is None:
+            if model["ext"] != "3mf":
+                return False
+            marks = read_support_marks(self.source_path(model))
+            self._store_marks(model_id, marks)
+            return marks.get(pl.index, False)
+        return pl.support_marks
+
+    def _store_marks(self, model_id: str, marks: dict[int, bool]) -> None:
+        r = self.db.execute("select info_json from models where id=?", (model_id,)).fetchone()   # as it is now, not as it was
+        info = _loads(r[0]) if r else None
+        if info:
+            for pl in info.get("plates", []):
+                pl["support_marks"] = marks.get(pl["index"], False)
+            self.db.execute("update models set info_json=? where id=?", (json.dumps(info), model_id))
+
+    async def check_support_marks(self) -> None:
+        """Background, once per model: look for support marks in the 3MFs read before PrintEase 3D kept them."""
+        for mid, ext, info in self.db.execute("select id, ext, info_json from models where status='ready'").fetchall():
+            if ext != "3mf" or all(p.get("support_marks") is not None for p in (_loads(info) or {}).get("plates", [])):
+                continue
+            try:
+                marks = await asyncio.get_running_loop().run_in_executor(
+                    self.parts_executor, read_support_marks, self.model_dir(mid) / "source.3mf")
+                self._store_marks(mid, marks)
+            except asyncio.CancelledError:
+                raise
+            except Exception:  # noqa: BLE001 - tried again when the model is sliced
+                log.warning("could not look for support marks in %s", mid, exc_info=True)
+
     async def add(self, tmp: Path, filename: str, source: str,
                   source_url: str | None = None) -> tuple[dict, bool]:
         tmp = Path(tmp)
@@ -267,6 +304,28 @@ class Library:
         finally:
             self._parts_locks.pop(key, None)
         return dest
+
+    async def ensure_marks(self, model_id: str, plate: int | None) -> Path | None:
+        """The display file of a plate's support marks (None = the first plate, to fit the model's flat file), built when first
+        asked for; None when it has none."""
+        model = self.get(model_id)
+        info = self.info(model) if model else None
+        if info is None or not info.plates or (plate is not None and not any(p.index == plate for p in info.plates)):
+            return None
+        if not await asyncio.to_thread(self.has_support_marks, model_id, plate):
+            return None
+        dest = self.model_dir(model_id) / f"marks_{'flat' if plate is None else plate}.bin.gz"
+        key = (model_id, f"marks {plate}")
+        lock = self._parts_locks.setdefault(key, asyncio.Lock())
+        try:
+            async with lock:
+                if not dest.is_file():
+                    n = info.plates[0].index if plate is None else plate
+                    await asyncio.get_running_loop().run_in_executor(
+                        self.parts_executor, write_marks_file, self.source_path(model), info, n, dest, plate is None)
+        finally:
+            self._parts_locks.pop(key, None)
+        return dest if dest.is_file() else None
 
     def _extract_thumbnails(self, model_id: str, path: Path, info: dict) -> None:
         if path.suffix.lower() != ".3mf":

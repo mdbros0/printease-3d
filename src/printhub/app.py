@@ -131,6 +131,7 @@ def create_app(settings: Settings | None = None, link: Any = None, http: Printer
         await app.state.slicer.start()
         watcher = asyncio.create_task(_watch_events(app), name="events")
         reread = asyncio.create_task(app.state.library.reread_models(), name="library-reread")
+        marks = asyncio.create_task(app.state.library.check_support_marks(), name="support-marks")
         recorder = asyncio.create_task(app.state.telemetry.run(link), name="telemetry")
         warm = asyncio.create_task(_warm_filaments(), name="filament-cache")
         catch = asyncio.create_task(_catch_up_timelapses(app), name="timelapse-catch-up")
@@ -145,7 +146,7 @@ def create_app(settings: Settings | None = None, link: Any = None, http: Printer
             async with public:
                 yield
         finally:
-            for t in (nightly, ha_next, sched, catch, warm, recorder, reread, watcher):
+            for t in (nightly, ha_next, sched, catch, warm, recorder, marks, reread, watcher):
                 t.cancel()
                 try:
                     await t
@@ -174,7 +175,6 @@ def create_app(settings: Settings | None = None, link: Any = None, http: Printer
     app.state.link = link
     app.state.camera = camera
     app.state.db = open_db(settings.data_dir / "printhub.db")
-    os.environ["ORCA_USER_PROFILES"] = str(settings.data_dir / "user_profiles")  # the user's own filament copies
     app.state.prep = tools.Preparer(settings.data_dir)
     app.state.restart = lambda: None  # __main__ sets it: reload the settings and start again
     app.state.limiter = auth.RateLimiter()
@@ -186,6 +186,8 @@ def create_app(settings: Settings | None = None, link: Any = None, http: Printer
     app.state.telemetry = TelemetryRecorder(app.state.db)
     app.state.shares = Shares(app.state.db, lambda: app.state.link.state)
     app.state.codelog = CodeLogger(settings.data_dir / "status_codes.jsonl")
+    app.state.rebuilds = {}   # combined model id -> its last "Combine again" (busy, model_id, error)
+    app.state.combining = {}  # combines running or waiting, in order: job id -> what the queue screen shows
     app.state.slicer = SliceWorker(app.state.library, lambda: list(app.state.link.state.canvas))
     app.state.http = http or PrinterHttp(settings.printer_host, settings.token)
     app.state.push = push or PushService(app.state.db, settings.data_dir)

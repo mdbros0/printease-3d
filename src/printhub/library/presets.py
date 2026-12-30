@@ -7,7 +7,7 @@ import json
 from printhub.db import now_iso
 from printhub.library.settings_spec import normalize
 
-SETUP_KEYS = {"process", "overrides", "slots", "colour_mode", "single_slot", "parts", "bed_level", "plate_type", "orient", "profiles", "use_designer"}
+SETUP_KEYS = {"process", "overrides", "slots", "colour_mode", "single_slot", "parts", "bed_level", "plate_type", "orient", "profiles", "use_designer", "keep_support_marks"}
 
 
 class DuplicateName(ValueError):
@@ -106,6 +106,10 @@ def validate_setup(setup) -> dict:
         if not isinstance(setup["orient"], bool):
             raise ValueError("orient must be true or false")
         out["orient"] = setup["orient"]
+    if "keep_support_marks" in setup:
+        if not isinstance(setup["keep_support_marks"], bool):
+            raise ValueError("keep_support_marks must be true or false")
+        out["keep_support_marks"] = setup["keep_support_marks"]
     if "use_designer" in setup:
         if not isinstance(setup["use_designer"], bool):
             raise ValueError("use_designer must be true or false")

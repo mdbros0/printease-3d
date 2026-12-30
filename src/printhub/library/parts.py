@@ -29,7 +29,7 @@ from xml.sax.saxutils import quoteattr
 import numpy as np
 
 from .paint import PaintError, decode_states, split_leaves
-from .threemf import (MMU_ATTR, MODIFIER_SUBTYPES, PROD_PATH, ModelInfo, ThreeMFError, root_model_path)
+from .threemf import (MMU_ATTR, MODIFIER_SUBTYPES, PROD_PATH, SUPPORT_SUBTYPES, ModelInfo, ThreeMFError, root_model_path)
 
 ASSUMED_BED = 200.0   # a file without printable_area is laid out on a 200 mm bed
 GAP = 1.2             # plate spacing = bed * GAP
@@ -703,6 +703,91 @@ class FlatModel:
     tris: np.ndarray     # (m, 3)
     col: np.ndarray      # (m,) uint8
     entry: _Entry        # for the display file: the part as it stands at the bed centre
+    offset: tuple[float, float, float] = (0.0, 0.0, 0.0)   # taken off the plate's positions to centre it
+
+
+@dataclass
+class MarkedPiece:
+    """One mesh of a plate with support marks, for a part of its own: the file's own triangles, so the marks still fit them."""
+    subtype: str         # normal_part, support_blocker or support_enforcer
+    mesh: bytes          # <mesh> XML with nothing but corners and paint_supports on the triangles
+    transform: list[float]   # 12 numbers, to the frame of `FlatModel.verts`
+    part: str = ""      # the id of the plate's part (`PartInfo.id`) it belongs to
+
+    def arrays(self) -> tuple[np.ndarray, np.ndarray, list[str | None]]:
+        """(corners as in the file, triangles, each triangle's support paint code or None)."""
+        verts, tris = ET.fromstring(self.mesh)
+        return (np.array([[float(e.get(k)) for k in "xyz"] for e in verts]).reshape(-1, 3),
+                np.array([[int(e.get(k)) for k in ("v1", "v2", "v3")] for e in tris], dtype=np.int64).reshape(-1, 3),
+                [e.get("paint_supports") or None for e in tris])
+
+
+_OBJECT_ID = re.compile(rb'\sid="([^"]*)"')
+_MESH = re.compile(rb"<vertices\b.*?</triangles>", re.S)
+_OTHER_ATTR = re.compile(rb'\s(?!v[123]=|paint_supports=)[\w.:-]+="[^"]*"')
+
+
+def _mesh_xml(z: zipfile.ZipFile, path: str) -> dict[str, bytes]:
+    """Object id -> its mesh as `MarkedPiece.mesh`, for every object of a model file."""
+    out = {}
+    for block in re.split(rb"<object(?=\s)", z.read(path))[1:]:
+        oid, m = _OBJECT_ID.search(block[:block.find(b">")]), _MESH.search(block)
+        if oid and m:
+            verts, tris = m.group(0).split(b"</vertices>", 1)
+            out[oid.group(1).decode()] = (b"<mesh>" + verts + b"</vertices>"
+                                          + _OTHER_ATTR.sub(b"", tris.replace(b"slic3rpe:custom_supports=", b"paint_supports=")) + b"</mesh>")
+    return out
+
+
+def marked_pieces(source: Path, info: ModelInfo, plate: int, offset: tuple[float, float, float]) -> list[MarkedPiece]:
+    """The meshes of a plate that has support marks, blocker and enforcer parts included; [] for a plate without marks.
+    `offset` is `FlatModel.offset`. (Joining them into one mesh, as for other plates, would lose the marks.)"""
+    source = Path(source)
+    if source.suffix.lower() != ".3mf":
+        return []
+    model = _Model(source)
+    try:
+        origin = plate_origin(model.z, info, plate)
+        want = model.settings.plates.get(plate)
+        files: dict[str, dict[str, bytes]] = {}
+        out: list[MarkedPiece] = []
+
+        def leaves(path: str, oid: str, m: list[float], subtype: str, depth: int = 0) -> None:
+            o = model._obj(path, oid)
+            if o is None or depth > 8:
+                return
+            if o.mesh is None:
+                for cpath, cid, ctr in o.components:
+                    leaves(cpath or path, cid, _compose(ctr, m), subtype, depth + 1)
+                return
+            if path not in files:
+                files[path] = _mesh_xml(model.z, path)
+            if oid in files[path] and len(o.mesh.tris):
+                out.append(MarkedPiece(subtype, files[path][oid], m, part))
+
+        seen: dict[str, int] = {}
+        part = ""
+        for oid, item in model.items:
+            k = seen.get(oid, 0)
+            seen[oid] = k + 1
+            if want is not None and (oid, k) not in want:
+                continue
+            part = f"{oid}#{k}"
+            place = _shift(item, origin)
+            place = [*place[:9], *(place[9 + i] - offset[i] for i in range(3))]
+            ro = model.files[model.root].get(oid)
+            if ro is None:
+                continue
+            if ro.mesh is not None:
+                leaves(model.root, oid, place, "normal_part")
+            for cpath, cid, ctr in ro.components:
+                subtype = model.settings.parts.get(oid, {}).get(cid, ("normal_part", 0))[0]
+                if subtype in SUPPORT_SUBTYPES or subtype not in MODIFIER_SUBTYPES:
+                    leaves(cpath or model.root, cid, _compose(ctr, place), subtype)
+        marked = any(p.subtype in SUPPORT_SUBTYPES or b"paint_supports=" in p.mesh for p in out)
+        return out if marked else []
+    finally:
+        model.close()
 
 
 def _joined(entries: list[_Entry]) -> tuple[np.ndarray, np.ndarray]:
@@ -745,7 +830,8 @@ def flatten_model(source: Path, info: ModelInfo, name: str | None = None, plate:
     if not len(tris):
         raise ValueError("this model has nothing to print on its first plate")
     lo, hi = verts.min(axis=0), verts.max(axis=0)
-    verts = verts - np.array([(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, lo[2]])
+    offset = (float(lo[0] + hi[0]) / 2, float(lo[1] + hi[1]) / 2, float(lo[2]))
+    verts = verts - np.array(offset)
     label = name or (entries[0].info.name if len(entries) == 1 else source.stem)
     size = hi - lo
     pose = list(IDENT12)
@@ -753,14 +839,72 @@ def flatten_model(source: Path, info: ModelInfo, name: str | None = None, plate:
     pi = PartInfo("+", "+", label, [1], _to4(pose), [round(128 - size[0] / 2, 3), round(128 - size[1] / 2, 3), 0.0,
                                                      round(128 + size[0] / 2, 3), round(128 + size[1] / 2, 3), round(float(size[2]), 3)], int(len(tris)))
     col = np.zeros(len(tris), dtype=np.uint8)
-    return FlatModel(label, verts, tris, col, _Entry(pi, "+", (verts, tris, col)))
+    return FlatModel(label, verts, tris, col, _Entry(pi, "+", (verts, tris, col)), offset)
 
 
-def write_flat_file(source: Path, info: ModelInfo, dest: Path, name: str | None = None, budget: int = BUDGET) -> PartInfo:
-    """Display file (same layout as a plate's parts file) with the one part of `flatten_model`."""
+def write_flat_file(source: Path, info: ModelInfo, dest: Path, name: str | None = None, budget: int = BUDGET,
+                    support_marks: bool = False) -> PartInfo:
+    """Display file (same layout as a plate's parts file) with the one part of `flatten_model`. `support_marks` tells the phone it has some."""
     flat = flatten_model(source, info, name)
-    _write_entries([flat.entry], (0.0, 0.0), Path(dest), budget)
+    _write_entries([flat.entry], (0.0, 0.0), Path(dest), budget, {"support_marks": True} if support_marks else None)
     return flat.entry.info
+
+
+SUPPORT_HERE, NO_SUPPORT = 1, 2      # states in a paint code
+MARK_BOXES = {"support_enforcer": 3, "support_blocker": 4}
+_WHOLE = {"4": SUPPORT_HERE, "8": NO_SUPPORT}
+
+
+def _marked_faces(piece: MarkedPiece) -> tuple[np.ndarray, np.ndarray]:
+    """(corners (n, 3, 3) as in the file, state (n,)) of what the designer marked in one mesh."""
+    verts, tris, codes = piece.arrays()
+    if piece.subtype in MARK_BOXES:
+        return verts[tris], np.full(len(tris), MARK_BOXES[piece.subtype], dtype=np.uint8)
+    whole = [i for i, c in enumerate(codes) if c in _WHOLE]
+    faces, states = [verts[tris[whole]]], [_WHOLE[codes[i]] for i in whole]
+    cut = []
+    for i, c in enumerate(codes):
+        if c and c not in _WHOLE:
+            try:
+                leaves = split_leaves(c, *verts[tris[i]].tolist())
+            except (PaintError, ValueError, IndexError):
+                continue
+            for corners, state in leaves:
+                if state in (SUPPORT_HERE, NO_SUPPORT):
+                    cut.append(corners)
+                    states.append(state)
+    if cut:
+        faces.append(np.array(cut, dtype=np.float64).reshape(-1, 3, 3))
+    return np.concatenate(faces), np.array(states, dtype=np.uint8)
+
+
+def write_marks_file(source: Path, info: ModelInfo, plate: int, dest: Path, flat: bool = False, budget: int = BUDGET) -> bool:
+    """The designer's support marks of a plate, to draw over its parts: a display file like the plate's own with only the marked
+    faces, whose colours are 1 = support here, 2 = no support here, 3 and 4 = the same as enforcer and blocker boxes.
+    `flat`: to fit `write_flat_file` instead. False (nothing written) when there are none."""
+    if flat:
+        f = flatten_model(source, info, plate=plate)
+        places, offset = {"": f.entry.info}, f.offset
+    else:
+        places, offset = {p.id: p for p in plate_parts(source, info, plate)[0]}, (0.0, 0.0, 0.0)
+    found: dict[str, list[tuple[np.ndarray, np.ndarray]]] = {}
+    for piece in marked_pieces(source, info, plate, offset):
+        key = "" if flat else piece.part
+        corners, states = _marked_faces(piece)
+        if key in places and len(states):
+            pts = _apply(piece.transform, corners.reshape(-1, 3))
+            if not flat:   # back from the plate to the part's own frame, so the marks move with it
+                m = np.array(places[key].transform).reshape(4, 4)
+                pts = (pts - m[3, :3]) @ np.linalg.inv(m[:3, :3])
+            found.setdefault(key, []).append((pts, states))
+    if not found:
+        return False
+    entries = []
+    for key, got in found.items():
+        pts, states = np.concatenate([p for p, _ in got]), np.concatenate([s for _, s in got])
+        entries.append(_Entry(places[key], key, (pts, np.arange(len(pts)).reshape(-1, 3), states)))
+    _write_entries(entries, (0.0, 0.0), Path(dest), budget)
+    return True
 
 
 def _shift(m: list[float], origin: tuple[float, float]) -> list[float]:
@@ -824,7 +968,7 @@ def simplify(verts: np.ndarray, tris: np.ndarray, col: np.ndarray, target: int):
 
 # ---------------------------------------------------------------- file
 
-def _write_entries(entries: list[_Entry], origin: tuple[float, float], dest: Path, budget: int) -> None:
+def _write_entries(entries: list[_Entry], origin: tuple[float, float], dest: Path, budget: int, extra: dict | None = None) -> None:
     total_orig: dict[str, int] = {}
     for e in entries:
         total_orig.setdefault(e.key, len(e.mesh[1]))
@@ -843,7 +987,7 @@ def _write_entries(entries: list[_Entry], origin: tuple[float, float], dest: Pat
             col_chunks.append(c)
         off, cnt = placed[e.key]
         parts.append({**asdict(e.info), "offset": off, "count": cnt})
-    head = json.dumps({"version": 1, "origin": [round(origin[0], 4), round(origin[1], 4)], "parts": parts},
+    head = json.dumps({"version": 1, "origin": [round(origin[0], 4), round(origin[1], 4)], "parts": parts, **(extra or {})},
                       separators=(",", ":")).encode()
     pad = (-(4 + len(head))) % 4
     pos = np.concatenate(pos_chunks) if pos_chunks else np.zeros((0, 9), np.float32)

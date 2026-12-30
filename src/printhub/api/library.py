@@ -214,7 +214,9 @@ async def list_models(request: Request, p: auth.Principal = Depends(auth.require
 @router.get("/models/{model_id}")
 async def get_model(model_id: str, request: Request, p: auth.Principal = Depends(auth.require_session)) -> dict:
     m = _get(request, model_id)
-    return {**m, "slices": request.app.state.library.slices_for(model_id)}
+    combined = request.app.state.db.execute("select 1 from combined where model_id=?", (model_id,)).fetchone() is not None
+    return {**m, "slices": request.app.state.library.slices_for(model_id), "combined": combined,
+            "rebuild": _rebuild(request, model_id)}
 
 
 @router.get("/models/{model_id}/notes")
@@ -283,6 +285,29 @@ async def plate_parts(model_id: str, n: int, request: Request,
         raise HTTPException(404, "no such plate")
     return FileResponse(path, media_type="application/octet-stream",
                         headers={"Cache-Control": "private, max-age=3600"})
+
+
+async def _marks(request: Request, model_id: str, plate: int | None):
+    _get(request, model_id)
+    try:
+        path = await request.app.state.library.ensure_marks(model_id, plate)
+    except Exception as e:  # noqa: BLE001 - an unreadable mesh is reported, not a 500
+        raise HTTPException(422, f"cannot read the painted supports: {e}")
+    if path is None:
+        raise HTTPException(404, "no painted supports here")
+    return FileResponse(path, media_type="application/octet-stream", headers={"Cache-Control": "private, max-age=3600"})
+
+
+@router.get("/models/{model_id}/plates/{n}/marks")
+async def plate_marks(model_id: str, n: int, request: Request, p: auth.Principal = Depends(auth.require_session)):
+    """The designer's painted supports of a plate, to draw over its parts (404 when it has none)."""
+    return await _marks(request, model_id, n)
+
+
+@router.get("/models/{model_id}/flat/marks")
+async def flat_marks(model_id: str, request: Request, p: auth.Principal = Depends(auth.require_session)):
+    """The same for the model as one rigid part (see /flat)."""
+    return await _marks(request, model_id, None)
 
 
 class ArrangeBody(BaseModel):
@@ -415,11 +440,63 @@ def _uses_supports(request: Request, items) -> bool:
 @router.post("/combine")
 async def combine(body: CombineBody, request: Request, p: auth.Principal = Depends(auth.require_session)) -> dict:
     """Combine plates: the ticked plates arranged onto one plate of a new Library model "<name> – combined"."""
+    return await _combine(request, [(i.model_id, i.plate) for i in body.items], body.process, body.mode)
+
+
+@router.get("/combining")
+async def combining(request: Request, p: auth.Principal = Depends(auth.require_session)) -> list[dict]:
+    """The combines running or waiting for their turn, for the slicing queue screen. They run next to a slice."""
+    return list(request.app.state.combining.values())
+
+
+REBUILT = " (rebuilt)"
+
+
+def _rebuild(request: Request, model_id: str) -> dict | None:
+    """The last "Combine again" of this model since PrintEase 3D started, so a phone that left the page finds it again;
+    None without one, or when the copy it made has been deleted."""
+    r = request.app.state.rebuilds.get(model_id)
+    if r and r["model_id"] and request.app.state.library.get(r["model_id"]) is None:
+        return None
+    return r
+
+
+@router.post("/models/{model_id}/combined/again")
+async def combine_again(model_id: str, request: Request, p: auth.Principal = Depends(auth.require_session)) -> dict:
+    """Combine the plates of a combined model again, the same way, as a new model next to it (e.g. to get the painted
+    supports that older versions left out)."""
+    s = request.app.state
+    old = _get(request, model_id)
+    row = s.db.execute("select sources_json from combined where model_id=?", (model_id,)).fetchone()
+    if row is None:
+        raise HTTPException(404, "not a combined model")
+    if (s.rebuilds.get(model_id) or {}).get("busy"):
+        raise HTTPException(409, "already combining this one again")
+    sources = json.loads(row[0])
+    gone = sorted({x.get("name") or x["model_id"] for x in sources if s.library.get(x["model_id"]) is None})
+    if gone:
+        raise HTTPException(409, f"{', '.join(gone)} {'is' if len(gone) == 1 else 'are'} no longer in the library")
+    sug = old.get("suggested") or {}
+    mode = "object" if (sug.get("overrides") or {}).get("print_sequence") == "by object" else "layers"
+    result = {"busy": False, "model_id": None, "error": "It was interrupted; try again"}
+    s.rebuilds[model_id] = {"busy": True, "model_id": None, "error": None}
+    try:
+        made = await _combine(request, [(x["model_id"], x["plate"]) for x in sources], sug.get("process") or defaults.balanced(),
+                              mode, old["name"].removesuffix(REBUILT) + REBUILT)
+        result |= {"model_id": made["model"]["id"], "error": None}
+        return made
+    except HTTPException as e:
+        result["error"] = e.detail
+        raise
+    finally:
+        s.rebuilds[model_id] = result
+
+
+async def _combine(request: Request, keys: list[tuple[str, int]], process: str, mode: str, name: str | None = None) -> dict:
     lib = request.app.state.library
-    keys = [(i.model_id, i.plate) for i in body.items]
     if len(keys) < 2 or len(set(keys)) < len(keys):
         raise HTTPException(400, "Tick at least two different plates")
-    if not body.process.strip():
+    if not process.strip():
         raise HTTPException(400, "process must be a non-empty string")
     items = []
     for mid, n in keys:
@@ -430,24 +507,31 @@ async def combine(body: CombineBody, request: Request, p: auth.Principal = Depen
         if n not in {pl.index for pl in info.plates}:
             raise HTTPException(404, f"{m['name']} has no plate {n}")
         items.append((m, lib.source_path(m), info, n))
-    first = items[0][0]["name"]
-    work = request.app.state.settings.data_dir / "tmp" / f"combine-{uuid.uuid4().hex}"
+    name = name or f"{items[0][0]['name']} – combined"
+    jid = uuid.uuid4().hex
+    work = request.app.state.settings.data_dir / "tmp" / f"combine-{jid}"
+    jobs = request.app.state.combining
+    jobs[jid] = {"id": jid, "name": name, "running": False, "plates": len(items), "model_id": keys[0][0], "plate": keys[0][1]}
     try:
         async with _ARRANGE:
-            out = await asyncio.to_thread(build_combined, items, body.process, work, mode=body.mode,
+            jobs[jid]["running"] = True
+            out = await asyncio.to_thread(build_combined, items, process, work, mode=mode,
                                           supports=await asyncio.to_thread(_uses_supports, request, items))
-        model, _dup = await lib.add(out, f"{first} – combined.3mf", "phone")
+        # before the model shows up as ready: a page that opens it then finds its settings too
+        small = await asyncio.to_thread(has_small_part, items)
+        model, _dup = await lib.add(out, f"{name}.3mf", "phone")
     except CombineError as e:
         raise HTTPException(422, str(e))
     except subprocess.TimeoutExpired:
         raise HTTPException(504, "arranging took too long; try again")
     finally:
+        jobs.pop(jid, None)
         shutil.rmtree(work, ignore_errors=True)
     names = ", ".join(f"{m['name']} plate {n}" for m, _s, _i, n in items)
-    sug: dict = {"process": body.process}
+    sug: dict = {"process": process}
     # the designer's own settings (supports, infill...) travel inside the file and show as theirs, as on the original
-    over = {"print_sequence": "by object"} if body.mode == "object" else {}
-    if await asyncio.to_thread(has_small_part, items):
+    over = {"print_sequence": "by object"} if mode == "object" else {}
+    if small:
         over |= {"brim_type": "outer_only", "brim_width": 3}
     if over:
         sug["overrides"] = over
@@ -503,7 +587,7 @@ async def slice_sources(model_id: str, request: Request, p: auth.Principal = Dep
                 "overrides": {**theirs, **(saved.get("overrides") or {})}, "slots": slots,
                 # only for the time comparison: let OrcaSlicer leave room between parts (designer layouts made for
                 # another slicer can be too tight for its supports, e.g. the BB gun's Striker and Barrel)
-                "arrange": True}
+                "arrange": True, "keep_support_marks": saved.get("keep_support_marks", True)}
         try:
             await asyncio.to_thread(s.slicer.submit, m["id"], SliceRequest.from_json(body))
             queued += 1
@@ -534,7 +618,8 @@ async def flat_model(model_id: str, request: Request, p: auth.Principal = Depend
         raise HTTPException(409, "this model is not ready yet")
     dest = request.app.state.settings.data_dir / "tmp" / f"flat-{uuid.uuid4().hex}.bin.gz"
     try:
-        part = await asyncio.to_thread(write_flat_file, lib.source_path(model), info, dest, model.get("name"))
+        part = await asyncio.to_thread(write_flat_file, lib.source_path(model), info, dest, model.get("name"),
+                                       support_marks=await asyncio.to_thread(lib.has_support_marks, model_id))
     except ValueError as e:
         raise HTTPException(422, str(e))
     except Exception as e:  # noqa: BLE001
@@ -568,8 +653,8 @@ def _presets() -> list[str]:
     from orcaslicer_mcp import orca
 
     root = orca.profiles_root(orca.find_exe())
-    names = sorted(_name(f) or "" for f in (root / VENDOR / "process" / defaults.tag()).glob("*.json"))
-    names = [n for n in names if n]
+    dirs = [root / VENDOR / "process" / defaults.tag(), orca.user_profile_dir("process")]  # the user's own come first too
+    names = sorted({n for d in dirs if d for f in d.glob("*.json") if (n := _name(f))}, key=lambda n: (not n.endswith(defaults.tag()), n))
     for n in orca.list_profiles(root, VENDOR, "process", CC2_QUERY):
         if n not in names:
             names.append(n)

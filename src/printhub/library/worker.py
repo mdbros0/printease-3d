@@ -105,6 +105,9 @@ def run_slice(source: Path, info: ModelInfo, req: SliceRequest, plan: ToolPlan, 
         report("slicing", None)
         return _run_orca(models, ids, req, plan, outdir, timeout, arrange, on_proc, on_line, orient)
 
+    if not req.keep_support_marks and req.overrides.get("support_coverage") == "painted":
+        # "only where painted" without the paint would be no supports at all
+        req = dataclasses.replace(req, overrides={**req.overrides, "support_coverage": "auto"})
     layout_changed = False
     started = time.monotonic()
     footprints: list[list[float]] | None = None   # expected model footprint per checked part (G-code frame)
@@ -117,7 +120,9 @@ def run_slice(source: Path, info: ModelInfo, req: SliceRequest, plan: ToolPlan, 
             source = stl_to_3mf(source, outdir / "stl_wrapped.3mf")
             info = read_3mf(source)
         if source.suffix.lower() == ".3mf":
-            stripped = strip_3mf(source, outdir / "stripped.3mf", plan.extruder_map)
+            # Supports off means none at all, painted ones included
+            marks = req.keep_support_marks and req.overrides.get("supports") is not False
+            stripped = strip_3mf(source, outdir / "stripped.3mf", plan.extruder_map, keep_support_marks=marks)
             try:
                 on_plate, _ = plate_parts(source, info, req.plate)
             except ThreeMFError:
@@ -135,7 +140,8 @@ def run_slice(source: Path, info: ModelInfo, req: SliceRequest, plan: ToolPlan, 
                 names = [p.name for p in on_plate]
             else:
                 edited = True
-                foot = edits.apply_edits(model, outdir / "edited.3mf", info, req.plate, req.parts, req.added, plan.extruder_map)
+                foot = edits.apply_edits(model, outdir / "edited.3mf", info, req.plate, req.parts, req.added, plan.extruder_map,
+                                         keep_support_marks=marks)
                 model = outdir / "edited.3mf"
                 unlisted = [p for p in on_plate if p.id not in {q["id"] for q in req.parts}]
                 # footprints come back in request order (copies of a plate object included); unlisted parts are unchanged
@@ -388,9 +394,12 @@ class SliceWorker:
                               support_tray(req.overrides), req.profiles)
         if self._queue is None or self._loop is None:
             raise ValueError("the slicer is not running")
+        marks = self.library.has_support_marks(model_id, req.plate) or any(self.library.has_support_marks(m) for m in req.added)
         settings = {"plate": req.plate, "process": req.process, "overrides": req.overrides,
                     "slots": {str(k): v for k, v in req.slots.items()}, "arrange": req.arrange, "bed_level": req.bed_level, "plate_type": req.plate_type,
                     **({"orient": True} if req.orient else {}),   # only when on, so earlier identical slices still match
+                    # only where there are marks: slices made before they were kept are not reused there, all others still are
+                    **({"keep_support_marks": req.keep_support_marks} if marks else {}),
                     **({"parts": req.parts} if req.parts is not None else {}),
                     "filaments": plan.filaments, "colours": plan.colours,
                     "merged": {str(k): v for k, v in plan.merged.items()}}

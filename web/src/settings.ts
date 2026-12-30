@@ -95,6 +95,7 @@ export function groupSummary(group: string, v: Values): string {
       parts.push("On");
       if (v.support_coverage === "critical") parts.push("Trees", "critical only");
       else if (has(v.support_style)) parts.push(label(STYLE, v.support_style));
+      if (v.support_coverage === "painted") parts.push("painted only");
       if (v.support_on_build_plate_only) parts.push("plate only");
       break;
     case "adhesion":

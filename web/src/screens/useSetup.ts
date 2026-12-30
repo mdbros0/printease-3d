@@ -12,11 +12,12 @@ export interface SetupValues {
   plateType: "textured" | "smooth";
   orient: boolean; // OrcaSlicer's auto-orient (STL files only)
   profiles: Record<number, string>; // slot (tray) -> filament profile picked by hand; absent = automatic
+  keepMarks: boolean; // use the designer's painted supports, blockers and enforcers
   useDesigner: boolean; // apply the 3MF designer's settings under the user's own
 }
 
 const BED_KEY = "printhub.start.bed_level"; // StartConfirm's remembered choice, the default for a plate with no saved setup
-const EMPTY: SetupValues = { process: "", overrides: {}, slots: {}, colourMode: "multi", singleSlot: null, parts: null, bedLevel: true, plateType: "textured", orient: false, profiles: {}, useDesigner: true };
+const EMPTY: SetupValues = { process: "", overrides: {}, slots: {}, colourMode: "multi", singleSlot: null, parts: null, bedLevel: true, plateType: "textured", orient: false, profiles: {}, keepMarks: true, useDesigner: true };
 export const SAVE_DELAY_MS = 800;
 
 /** What a setting is before the user touches it: the preset, with the designer's choices on top when switched on. */
@@ -26,6 +27,7 @@ export const baseValues = (preset: SettingValues, designer: SettingValues, use: 
 export function setupBody(v: SetupValues, preset: SettingValues): Setup {
   return {
     ...(v.useDesigner ? {} : { use_designer: false }),
+    ...(v.keepMarks ? {} : { keep_support_marks: false }),
     process: v.process, overrides: diffOverrides(v.overrides, preset),
     slots: Object.fromEntries(Object.entries(v.slots).map(([t, s]) => [String(t), s])),
     colour_mode: v.colourMode, single_slot: v.singleSlot, parts: v.parts, bed_level: v.bedLevel, plate_type: v.plateType, orient: v.orient,
@@ -39,6 +41,7 @@ const fromSetup = (s: Setup | null | undefined): Partial<SetupValues> => ({
   profiles: Object.fromEntries(Object.entries(s?.profiles ?? {}).map(([t, n]) => [Number(t), n])),
   ...(typeof s?.bed_level === "boolean" ? { bedLevel: s.bed_level } : {}),
   ...(s?.orient === true ? { orient: true } : {}),
+  ...(s?.keep_support_marks === false ? { keepMarks: false } : {}),
   ...(s?.use_designer === false ? { useDesigner: false } : {}),
   ...(s?.plate_type === "smooth" || s?.plate_type === "textured" ? { plateType: s.plate_type } : {}),
 });

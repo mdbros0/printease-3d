@@ -1,14 +1,16 @@
 """Split into parts: a model whose pieces are one mesh becomes a new model with one part per loose piece."""
+import re
 import struct
 import zipfile
 
 import numpy as np
 import pytest
 from test_api_library import env  # noqa: F401
+from painted import BLOCK, ENFORCE, tee_3mf
 from threemf_build import Obj, Part, build_3mf
 
 import printhub.library.split as split_mod
-from printhub.library.parts import plate_parts
+from printhub.library.parts import marked_pieces, plate_parts
 from printhub.library.split import SplitError, split_plate
 from printhub.library.threemf import read_3mf, read_stl
 
@@ -114,6 +116,56 @@ def test_painted_and_cut_models_are_refused(tmp_path):
     src = build_3mf(tmp_path / "b.3mf", [Obj(1, "Cut", 1, [Part(1), Part(2, subtype="negative_part")])], plates=[[1]], filaments=["#FF0000"])
     with pytest.raises(SplitError, match="cut-outs or modifiers"):
         split_plate(src, read_3mf(src), 1, "A", "p", tmp_path / "w")
+
+
+def painted_faces(path):
+    """{(corner 1, corner 2, corner 3 on the plate, code)}: a paint code counts from the first corner, so their order matters."""
+    out = set()
+    for p in marked_pieces(path, read_3mf(path), 1, (0, 0, 0)):
+        v = np.array([[float(x) for x in m] for m in re.findall(r'<vertex x="([^"]+)" y="([^"]+)" z="([^"]+)"', p.mesh.decode())])
+        m = np.array(p.transform)
+        v = v @ m[:9].reshape(3, 3) + m[9:]
+        for a, b, c, code in re.findall(r'v1="(\d+)" v2="(\d+)" v3="(\d+)" paint_supports="([^"]+)"', p.mesh.decode()):
+            out.add((*(tuple(np.round(v[int(i)], 2) + 0.0) for i in (a, b, c)), code))
+    return out
+
+
+@pytest.mark.parametrize("transform", ["1 0 0 0 1 0 0 0 1", "0 1 0 -1 0 0 0 0 1", "-1 0 0 0 1 0 0 0 1"], ids=["plain", "turned", "mirrored"])
+def test_painted_supports_stay_on_the_same_faces(tmp_path, monkeypatch, transform):
+    monkeypatch.setattr(split_mod.orca, "arrange_3mf", no_arrange)
+    src = tee_3mf(tmp_path / "t.3mf", paint="48803", pair=30, transform=transform)   # a face only partly painted
+    r = split_plate(src, read_3mf(src), 1, "Tee", "p", tmp_path / "w")
+    assert r.pieces == 2 and read_3mf(r.path).plates[0].support_marks is True
+    want = painted_faces(src)
+    assert len(want) == 4 and painted_faces(r.path) == want
+    before, after = plate_parts(src, read_3mf(src), 1)[0], plate_parts(r.path, read_3mf(r.path), 1)[0]
+    lo = np.min([p.bbox[:2] for p in after], axis=0)
+    assert lo == pytest.approx(before[0].bbox[:2], abs=0.01)
+
+
+def test_unpainted_models_split_without_marks(tmp_path):
+    src = tee_3mf(tmp_path / "t.3mf", paint=None, pair=30)
+    r = split_plate(src, read_3mf(src), 1, "Tee", "p", tmp_path / "w")
+    assert r.pieces == 2 and read_3mf(r.path).plates[0].support_marks is False
+
+
+def test_paint_on_a_part_mirrored_against_the_rest_is_refused_unless_whole(tmp_path):
+    def two(path, code):
+        tee_3mf(path, paint=code, pair=30)
+        with zipfile.ZipFile(path) as z:
+            files = {n: z.read(n) for n in z.namelist()}
+        files["3D/3dmodel.model"] = files["3D/3dmodel.model"].replace(
+            b'<component objectid="2"/>', b'<component objectid="2"/><component objectid="2" transform="-1 0 0 0 1 0 0 0 1 50 0 0"/>')
+        with zipfile.ZipFile(path, "w") as z:
+            for n, b in files.items():
+                z.writestr(n, b)
+        return path
+    bad = two(tmp_path / "bad.3mf", "48803")
+    with pytest.raises(SplitError, match="painted supports"):
+        split_plate(bad, read_3mf(bad), 1, "T", "p", tmp_path / "w")
+    ok = two(tmp_path / "ok.3mf", ENFORCE)
+    r = split_plate(ok, read_3mf(ok), 1, "T", "p", tmp_path / "w2")
+    assert r.pieces == 4 and {frozenset(f[:3]) for f in painted_faces(r.path)} == {frozenset(f[:3]) for f in painted_faces(ok)}
 
 
 def test_far_too_many_pieces_are_refused(tmp_path, monkeypatch):

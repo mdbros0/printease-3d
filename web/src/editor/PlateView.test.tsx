@@ -7,7 +7,7 @@ vi.mock("./plateScene", () => {
   const rec = (name: string) => (...a: unknown[]) => { h.calls.push([name, ...a]); };
   class PlateScene {
     constructor(_c: unknown, _p: unknown, _f: unknown, public colours: unknown) { h.instances++; }
-    setEdits = rec("setEdits"); setSelected = rec("setSelected"); setFlags = rec("setFlags"); setGhosts = rec("setGhosts"); resize = rec("resize"); dispose = rec("dispose");
+    setEdits = rec("setEdits"); setSelected = rec("setSelected"); setFlags = rec("setFlags"); setGhosts = rec("setGhosts"); setMarks = rec("setMarks"); resize = rec("resize"); dispose = rec("dispose");
   }
   return { PlateScene };
 });
@@ -29,5 +29,21 @@ describe("PlateView", () => {
     expect(screen.getByLabelText("3D plate view")).toBeInTheDocument();
     unmount();
     expect(h.calls.some((c) => c[0] === "dispose")).toBe(true);
+  });
+
+  it("draws the painted supports with a legend of what is there, and takes them off again", async () => {
+    const marks = (...states: number[]) => ({ base: { ...file, colours: new Uint8Array(states) }, added: {} });
+    const last = () => h.calls.filter((c) => c[0] === "setMarks").at(-1)?.[1];
+    const both = marks(1, 4);
+    const { rerender } = render(<PlateView parts={file.parts} meshes={file} edits={{}} marks={both} />);
+    await waitFor(() => expect(last()).toBe(both));
+    expect(screen.getByText("Support here")).toBeInTheDocument();
+    expect(screen.getByText("No support here")).toBeInTheDocument();
+    rerender(<PlateView parts={file.parts} meshes={file} edits={{}} marks={marks(2)} />);
+    expect(screen.queryByText("Support here")).toBeNull();
+    rerender(<PlateView parts={file.parts} meshes={file} edits={{}} />);
+    expect(screen.queryByText("No support here")).toBeNull();
+    expect(last()).toBeNull();
+    expect(h.instances).toBe(1);
   });
 });

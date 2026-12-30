@@ -15,8 +15,9 @@ const h = vi.hoisted(() => {
   return { at, flat, file: { origin: [0, 0], parts: [part("1#0", "Lid", 10), part("2#0", "Base", 100)], positions: new Float32Array(0), colours: new Uint8Array(0) } };
 });
 vi.mock("../editor/parts", async (orig) => ({ ...(await orig<object>()), loadParts: vi.fn(async () => h.file),
-  loadFlat: vi.fn(async (id: string) => { if (id === "multi") throw new Error("multicolour models cannot be combined yet"); return h.flat; }) }));
-vi.mock("../editor/PlateView", () => ({ PlateView: ({ edits }: { edits: unknown }) => <div data-testid="plate-view" data-edits={JSON.stringify(edits)} /> }));
+  loadFlat: vi.fn(async (id: string) => { if (id === "multi") throw new Error("multicolour models cannot be combined yet"); return h.flat; }),
+  loadMarks: vi.fn(async (url: string) => ({ url })) }));
+vi.mock("../editor/PlateView", () => ({ PlateView: ({ edits, marks }: { edits: unknown; marks?: unknown }) => <div data-testid="plate-view" data-edits={JSON.stringify(edits)} data-marks={JSON.stringify(marks ?? null)} /> }));
 
 const MODEL: Model = {
   id: "m1", name: "box", source: "phone", source_url: null, ext: "3mf", created: "2026-01-01", status: "ready", error: null,
@@ -600,3 +601,87 @@ describe("PrintSetup", () => {
 
 /** local ISO time today at 9:30, as the server writes canvas_seen */
 function todayAt930() { const d = new Date(); const p = (n: number) => String(n).padStart(2, "0"); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T09:30:00`; }
+
+describe("the designer's painted supports", () => {
+  const MARKED: Model = { ...MODEL, info: { ...MODEL.info!, plates: MODEL.info!.plates.map((p) => ({ ...p, support_marks: p.index === 1 })) } };
+  const marks = () => screen.queryByRole("switch", { name: "Use designer's painted supports" });
+
+  const ON = { setup: { overrides: { supports: true } } };
+
+  it("are offered, on, once Supports is on", async () => {
+    const calls = mockApi(routes(sliceRoute));
+    await open(1, IDLE, () => {}, MARKED);
+    expect(marks()).toBeNull();
+    expect(screen.getByText("Off · has painted supports")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("switch", { name: "Supports" }));
+    expect(marks()).toBeChecked();
+    expect(screen.queryByText(/has painted supports/)).toBeNull();
+    expect(screen.getByText("This model has hand-painted support areas")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Slice" }));
+    await waitFor(() => expect(post(calls).keep_support_marks).toBe(true));
+  });
+
+  it("are neither shown nor sent on a plate without any", async () => {
+    const calls = mockApi(routes(sliceRoute, ON));
+    await open();
+    expect(marks()).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Slice" }));
+    await waitFor(() => expect(post(calls)).not.toHaveProperty("keep_support_marks"));
+  });
+
+  it("can be switched off, which is remembered for the plate", async () => {
+    const calls = mockApi(routes(sliceRoute, ON));
+    await open(1, IDLE, () => {}, MARKED);
+    await userEvent.click(marks()!);
+    expect(marks()).not.toBeChecked();
+    await userEvent.click(screen.getByRole("button", { name: "Slice" }));
+    await waitFor(() => expect(post(calls).keep_support_marks).toBe(false));
+    await waitFor(() => expect(calls.find((c) => c.method === "PUT")?.body.keep_support_marks).toBe(false), { timeout: 2000 });
+  });
+
+  it("stay off when they were saved off", async () => {
+    mockApi(routes({}, { setup: { ...ON.setup, keep_support_marks: false } }));
+    await open(1, IDLE, () => {}, MARKED);
+    expect(marks()).not.toBeChecked();
+  });
+
+  it("are offered when a model added to the plate has them", async () => {
+    const { loadFlat } = await import("../editor/parts");
+    vi.mocked(loadFlat).mockResolvedValueOnce({ ...h.flat, support_marks: true } as never);
+    mockApi(routes({}, { setup: { ...ON.setup, parts: [{ id: "1#0", include: true }, { id: "+aaaaaaaaaaaa#0", include: true, transform: h.at(50, 50) }] } }));
+    await open();
+    await waitFor(() => expect(marks()).toBeChecked());
+  });
+
+  it("show Auto again when they are switched off under Painted only, as the slicer will do", async () => {
+    mockApi(routes({}, { setup: { overrides: { supports: true, support_style: "trees", support_coverage: "painted" } } }));
+    await open(1, IDLE, () => {}, MARKED);
+    expect(screen.getByText("On · Trees · painted only")).toBeInTheDocument();
+    await userEvent.click(marks()!);
+    expect(screen.getByText("On · Trees")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Supports settings" }));
+    expect(screen.queryByText(/painted only/)).toBeNull();
+  });
+
+  it("are drawn on the 3D plate while they are in use", async () => {
+    mockApi(routes({}, ON));
+    await open(1, IDLE, () => {}, MARKED);
+    const drawn = () => JSON.parse(screen.getByTestId("plate-view").dataset.marks!);
+    await waitFor(() => expect(drawn()).toEqual({ base: { url: "/api/library/models/m1/plates/1/marks" }, added: {} }));
+    await userEvent.click(marks()!);
+    expect(drawn()).toBeNull();
+    await userEvent.click(marks()!);
+    expect(drawn()).not.toBeNull();
+    await userEvent.click(screen.getByRole("switch", { name: "Supports" }));
+    expect(drawn()).toBeNull();
+  });
+
+  it("of an added model are drawn too", async () => {
+    const { loadFlat } = await import("../editor/parts");
+    vi.mocked(loadFlat).mockResolvedValueOnce({ ...h.flat, support_marks: true } as never);
+    mockApi(routes({}, { setup: { ...ON.setup, parts: [{ id: "1#0", include: true }, { id: "+aaaaaaaaaaaa#0", include: true, transform: h.at(50, 50) }] } }));
+    await open();
+    await waitFor(() => expect(JSON.parse(screen.getByTestId("plate-view").dataset.marks!))
+      .toEqual({ added: { aaaaaaaaaaaa: { url: "/api/library/models/aaaaaaaaaaaa/flat/marks" } } }));
+  });
+});

@@ -1,3 +1,5 @@
+import json
+
 from orcaslicer_mcp import orca
 from printhub.cc2.state import Slot
 from printhub.library import slicing
@@ -66,3 +68,23 @@ def test_without_own_profiles_pla_gets_the_stock_one(monkeypatch, tmp_path):
     _setup(monkeypatch, tmp_path, names("Black"))
     monkeypatch.setattr(defaults._now, "pla_prefix", "")
     assert pick("#000000") == "Elegoo PLA @ECC2"
+
+
+def test_own_profiles_in_the_data_folder_are_picked_and_noticed(monkeypatch, tmp_path):
+    root, own = tmp_path / "root", tmp_path / "own"
+    (root / slicing.VENDOR / "filament").mkdir(parents=True)
+    (own / "filament").mkdir(parents=True)
+
+    def add(word):
+        n = UNVEIL_PREFIX + word
+        (own / "filament" / f"{n}.json").write_text(json.dumps({"name": n, "instantiation": "true"}), encoding="utf-8")
+
+    monkeypatch.setenv("ORCA_USER_PROFILES", str(own))
+    monkeypatch.setattr(orca, "find_exe", lambda: tmp_path / "orca.exe")
+    monkeypatch.setattr(orca, "profiles_root", lambda exe: root)
+    monkeypatch.setattr(slicing, "_PREFERRED", {})
+    monkeypatch.setattr(defaults._now, "pla_prefix", UNVEIL_PREFIX)
+    add("Black")
+    assert pick("#FFFFFF") == UNVEIL_PREFIX + "Black"
+    add("White")
+    assert pick("#FFFFFF") == UNVEIL_PREFIX + "White"

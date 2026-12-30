@@ -41,21 +41,33 @@ def test_application_stamp(tmp_path, app, expected):
     assert expected in zipfile.ZipFile(out).read("3D/3dmodel.model").decode()
 
 
-def test_support_and_modifier_parts_removed_negative_kept(tmp_path):
-    o = Obj(1, "A", 1, [Part(2), Part(3, subtype="support_enforcer"), Part(4, subtype="modifier_part"), Part(5, subtype="negative_part")])
-    out = strip_3mf(build_3mf(tmp_path / "s.3mf", [o], filaments=["#000000"]), tmp_path / "o.3mf")
-    root = zipfile.ZipFile(out).read("3D/3dmodel.model").decode()
-    assert 'objectid="3"' not in root and 'objectid="4"' not in root and 'objectid="5"' in root
+def test_support_marks_and_negative_parts_kept_modifier_removed(tmp_path):
+    o = Obj(1, "A", 1, [Part(2), Part(3, subtype="support_enforcer"), Part(4, subtype="modifier_part"), Part(5, subtype="negative_part"), Part(6, subtype="support_blocker")])
+    src = build_3mf(tmp_path / "s.3mf", [o], filaments=["#000000"])
+    root = zipfile.ZipFile(strip_3mf(src, tmp_path / "o.3mf")).read("3D/3dmodel.model").decode()
+    assert [f'objectid="{i}"' in root for i in (3, 4, 5, 6)] == [True, False, True, True]
+    root = zipfile.ZipFile(strip_3mf(src, tmp_path / "off.3mf", keep_support_marks=False)).read("3D/3dmodel.model").decode()
+    assert [f'objectid="{i}"' in root for i in (3, 4, 5, 6)] == [False, False, True, False]
 
 
 def mesh(out): return zipfile.ZipFile(out).read("3D/Objects/object_1.model").decode()
 
 
-def test_paint_supports_and_seam_removed_colour_paint_kept(tmp_path):
+def test_paint_supports_and_colour_paint_kept_seam_removed(tmp_path):
     o = Obj(1, "A", 1, [Part(2, paint=["8", "", "", ""], extra_attrs={"paint_supports": "4", "paint_seam": "8"})])
-    out = strip_3mf(build_3mf(tmp_path / "s.3mf", [o], filaments=["#000000"] * 2), tmp_path / "o.3mf")
-    m = mesh(out)
+    src = build_3mf(tmp_path / "s.3mf", [o], filaments=["#000000"] * 2)
+    m = mesh(strip_3mf(src, tmp_path / "o.3mf"))
+    assert m.count('paint_supports="4"') == 4 and "paint_seam" not in m and 'paint_color="8"' in m
+    m = mesh(strip_3mf(src, tmp_path / "off.3mf", keep_support_marks=False))
     assert "paint_supports" not in m and "paint_seam" not in m and 'paint_color="8"' in m
+
+
+def test_prusa_painted_supports_go_when_switched_off(tmp_path):
+    o = Obj(1, "A", 1, [Part(2, extra_attrs={"slic3rpe:custom_supports": "4"})])
+    src = build_3mf(tmp_path / "p.3mf", [o], filaments=["#000000"], prusa=True)
+    read = lambda p: zipfile.ZipFile(p).read("3D/3dmodel.model").decode()  # noqa: E731
+    assert "custom_supports" in read(strip_3mf(src, tmp_path / "o.3mf"))
+    assert "custom_supports" not in read(strip_3mf(src, tmp_path / "off.3mf", keep_support_marks=False))
 
 
 def test_merge_rewrites_extruders_and_paint(tmp_path, monkeypatch):

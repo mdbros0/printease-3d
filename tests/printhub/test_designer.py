@@ -1,6 +1,8 @@
 import json
 import zipfile
 
+from painted import tee_3mf
+
 from printhub.library.designer import designer_overrides
 from printhub.library.presets import validate_setup
 
@@ -44,7 +46,19 @@ def test_support_settings_are_ignored_when_supports_are_off_or_painted_by_hand(t
     assert designer_overrides(off) == {}
     painted = threemf(tmp_path, enable_support="1", support_type="tree(manual)",
                       different_settings_to_system=["enable_support;support_type"])
-    assert designer_overrides(painted) == {}
+    assert designer_overrides(painted) == {}     # manual, but nothing is painted
+
+
+def test_manual_supports_mean_only_where_painted(tmp_path):
+    src = tee_3mf(tmp_path / "t.3mf")
+    with zipfile.ZipFile(src) as z:
+        files = {n: z.read(n) for n in z.namelist()}
+    files["Metadata/project_settings.config"] = json.dumps({"enable_support": "1", "support_type": "tree(manual)", "support_critical_regions_only": "1",
+        "different_settings_to_system": ["enable_support;support_type;support_critical_regions_only"]}).encode()
+    with zipfile.ZipFile(src, "w") as z:
+        for n, b in files.items():
+            z.writestr(n, b)
+    assert designer_overrides(src) == {"supports": True, "support_style": "trees", "support_coverage": "painted"}
 
 
 def test_without_a_change_list_only_the_basics_are_taken(tmp_path):

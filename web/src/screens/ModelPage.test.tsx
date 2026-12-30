@@ -191,3 +191,95 @@ describe("ModelPage combine", () => {
     expect(screen.queryByRole("button", { name: "Combine plates" })).toBeNull();
   });
 });
+
+describe("ModelPage of a combined model", () => {
+  const AGAIN = "POST /api/library/models/m1/combined/again";
+  it("combines the same plates again and opens the new model", async () => {
+    const calls = mockApi({ ...routes({ ...MODEL, combined: true }), [AGAIN]: { body: { model: { id: "m2" } } } });
+    const onOpen = vi.fn();
+    render(<ModelPage modelId="m1" status={IDLE} onBack={() => {}} onOpenModel={onOpen} />);
+    await userEvent.click(await screen.findByRole("button", { name: "Combine again" }));
+    await waitFor(() => expect(onOpen).toHaveBeenCalledWith("m2"));
+    expect(calls.filter((c) => c.method === "POST")).toHaveLength(1);
+  });
+  it("says why when that fails", async () => {
+    mockApi({ ...routes({ ...MODEL, combined: true }), [AGAIN]: { status: 409, body: { detail: "Head is no longer in the library" } } });
+    render(<ModelPage modelId="m1" status={IDLE} onBack={() => {}} />);
+    await userEvent.click(await screen.findByRole("button", { name: "Combine again" }));
+    expect(await screen.findByText("Head is no longer in the library")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Combine again" })).toBeEnabled();
+  });
+  it("other models have no such button", async () => {
+    mockApi(routes());
+    render(<ModelPage modelId="m1" status={IDLE} onBack={() => {}} />);
+    await screen.findByText("Past slices");
+    expect(screen.queryByRole("button", { name: "Combine again" })).toBeNull();
+  });
+});
+
+describe("ModelPage while the laptop is still working", () => {
+  const AGAIN = "POST /api/library/models/m1/combined/again";
+  const GET = "GET /api/library/models/m1";
+  const page = (extra = {}) => render(<ModelPage modelId="m1" status={IDLE} onBack={() => {}} {...extra} />);
+  const busy = { busy: true, model_id: null, error: null };
+
+  it("opens by itself once the file has been read", async () => {
+    const table: Record<string, { body: unknown }> = { ...routes({ ...MODEL, status: "reading", info: null, slices: [] }) };
+    mockApi(table);
+    page({ initialPlate: 2 });
+    expect(await screen.findByText("Reading…")).toBeInTheDocument();
+    table[GET] = { body: MODEL };
+    expect(await screen.findByRole("button", { name: "Plate 2" }, { timeout: 4000 })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.queryByText("Reading…")).toBeNull();
+  });
+
+  it("still shows Combining after leaving and coming back, then offers the copy", async () => {
+    const table: Record<string, { body: unknown }> = { ...routes({ ...MODEL, combined: true, rebuild: busy }) };
+    mockApi(table);
+    const onOpenModel = vi.fn(), refreshed = vi.fn();
+    window.addEventListener("printhub:refresh", refreshed);
+    page({ onOpenModel });
+    expect(await screen.findByRole("button", { name: "Combining…" })).toBeDisabled();
+    table[GET] = { body: { ...MODEL, combined: true, rebuild: { busy: false, model_id: "m2", error: null } } };
+    await userEvent.click(await screen.findByRole("button", { name: "Open the new copy" }, { timeout: 4000 }));
+    window.removeEventListener("printhub:refresh", refreshed);
+    expect(refreshed).toHaveBeenCalled();
+    expect(onOpenModel).toHaveBeenCalledWith("m2");
+    expect(screen.getByRole("button", { name: "Combine again" })).toBeEnabled();
+  });
+
+  it("shows a failure that happened while away", async () => {
+    mockApi(routes({ ...MODEL, combined: true, rebuild: { busy: false, model_id: null, error: "Does not fit" } }));
+    page();
+    expect(await screen.findByText("Does not fit")).toBeInTheDocument();
+  });
+
+  it("does not pull you to the new model once you have left", async () => {
+    let finish = () => {};
+    mockApi({ ...routes({ ...MODEL, combined: true }) });
+    const plain = window.fetch;
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => (`${init?.method ?? "GET"} ${url}` === AGAIN
+      ? new Promise((r) => { finish = () => r(new Response(JSON.stringify({ model: { id: "m2", name: "Head (rebuilt)" } }))); }) : plain(url, init)));
+    const onOpenModel = vi.fn(), refreshed = vi.fn();
+    window.addEventListener("printhub:refresh", refreshed);
+    const { unmount } = page({ onOpenModel });
+    await userEvent.click(await screen.findByRole("button", { name: "Combine again" }));
+    unmount();
+    finish();
+    await waitFor(() => expect(refreshed).toHaveBeenCalled());
+    window.removeEventListener("printhub:refresh", refreshed);
+    expect(onOpenModel).not.toHaveBeenCalled();
+  });
+
+  it("keeps waiting when only the phone lost the connection", async () => {
+    const table: Record<string, { status?: number; body: unknown }> = { ...routes({ ...MODEL, combined: true }) };
+    table[AGAIN] = { status: 502, body: { detail: "Network lost" } };
+    mockApi(table);
+    page();
+    const button = await screen.findByRole("button", { name: "Combine again" });
+    table[GET] = { body: { ...MODEL, combined: true, rebuild: busy } };
+    await userEvent.click(button);
+    expect(await screen.findByRole("button", { name: "Combining…" })).toBeDisabled();
+    await waitFor(() => expect(screen.queryByText("Network lost")).toBeNull());
+  });
+});

@@ -33,6 +33,7 @@ class SliceRequest:
     plate_type: str = "textured"  # build plate: "textured" or "smooth" (sets the bed temperature)
     orient: bool = False  # OrcaSlicer's auto-orient (STL, or a one-plate 3MF that is re-arranged)
     profiles: dict[int, str] = field(default_factory=dict)  # tray_id -> filament profile chosen by hand
+    keep_support_marks: bool = True  # the designer's painted supports, blockers and enforcers
     added: dict = field(default_factory=dict, compare=False)  # model id -> edits.AddedModel; set by the worker, never in the JSON
 
     @classmethod
@@ -75,6 +76,9 @@ class SliceRequest:
         orient = d.get("orient", False)
         if not isinstance(orient, bool):
             raise ValueError("orient must be true or false")
+        marks = d.get("keep_support_marks", True)
+        if not isinstance(marks, bool):
+            raise ValueError("keep_support_marks must be true or false")
         plate_type = d.get("plate_type", "textured")
         if plate_type not in PLATE_TYPES:
             raise ValueError("plate_type must be textured or smooth")
@@ -91,7 +95,8 @@ class SliceRequest:
                 raise ValueError("profiles must map slots 0-3 to filament profile names")
             profiles[tray] = v
         return cls(plate=plate, process=process, overrides=overrides, slots=slots, arrange=arrange,
-                   parts=parts, bed_level=bed_level, plate_type=plate_type, profiles=profiles, orient=orient)
+                   parts=parts, bed_level=bed_level, plate_type=plate_type, profiles=profiles, orient=orient,
+                   keep_support_marks=marks)
 
 
 @dataclass
@@ -145,7 +150,8 @@ def _preferred_colours(root) -> dict[str, str | None]:
     if not prefix:
         return {}
     d = root / VENDOR / "filament"
-    sig = (str(root), prefix, tuple(sorted((str(f), f.stat().st_mtime_ns) for f in d.rglob("*.json"))))
+    dirs = [d, orca.user_profile_dir("filament")]
+    sig = (str(root), prefix, tuple(sorted((str(f), f.stat().st_mtime_ns) for x in dirs if x for f in x.rglob("*.json"))))
     if _PREFERRED.get("sig") != sig:
         out: dict[str, str | None] = {}
         for name in orca.list_profiles(root, VENDOR, "filament", prefix):

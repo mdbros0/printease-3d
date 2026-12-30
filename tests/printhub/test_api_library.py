@@ -5,6 +5,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from orcaslicer_mcp import orca
+from printhub import defaults
 from printhub import auth
 from printhub.app import create_app
 from printhub.cc2.http import PrinterHttp
@@ -165,6 +166,23 @@ def test_presets_lists_alex_first(env, monkeypatch):
     assert "0.20mm Standard @Elegoo CC2 0.4 nozzle" in body["process"]
     assert not any("0.6 nozzle" in n for n in body["process"])
     assert len(body["process"]) == len(set(body["process"]))
+
+
+def test_own_presets_in_the_data_folder_come_first(env, monkeypatch):
+    app, c, tmp = env
+    root = tmp / "profiles"
+    own = tmp / "own"
+    for d, name in ((root / "Elegoo/process/PrintEase", BALANCED), (own / "process", "0.20 Balanced – Mine"),
+                    (own / "process", "0.16 Threads – Mine")):
+        d.mkdir(parents=True, exist_ok=True)
+        (d / f"{name}.json").write_text(json.dumps({"name": name, "instantiation": "true"}), encoding="utf-8")
+    monkeypatch.setenv("ORCA_USER_PROFILES", str(own))
+    monkeypatch.setattr(defaults._now, "tag", "Mine")
+    monkeypatch.setattr(orca, "find_exe", lambda: tmp / "orca.exe")
+    monkeypatch.setattr(orca, "profiles_root", lambda exe: root)
+    body = c.get("/api/library/presets").json()
+    assert body["default"] == "0.20 Balanced – Mine"
+    assert body["process"][:2] == ["0.16 Threads – Mine", "0.20 Balanced – Mine"]
 
 
 def test_slow_model_reread_does_not_block_startup(tmp_path):

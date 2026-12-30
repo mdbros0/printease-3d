@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { ChevronDown, ChevronRight, Minus, Move3d, Plus, Trash2 } from "lucide-react";
-import { Banner, Button, FIELD, ICON_SM, Sheet } from "../components/ui";
+import { Banner, Button, FIELD, ICON_SM, Sheet, TickBox } from "../components/ui";
 import { copyGroups, MAX_COPIES } from "./copies";
 import { meshOf, type PartInfo, type PartsFile } from "./parts";
 import type { PartEdit } from "./PlateView";
@@ -53,7 +53,7 @@ export function PartsSheet({ open, file, edits, onChange, onEdit, onArrange, arr
     </div>
   );
   const check = (p: PartInfo, label: string) => (
-    <input type="checkbox" aria-label={label} checked={edits[p.id].include} onChange={() => toggle(p.id)} className="h-6 w-6 accent-[var(--color-accent)]" />
+    <TickBox label={label} checked={edits[p.id].include} onChange={() => toggle(p.id)} />
   );
   const poseBtn = (p: PartInfo) => (
     <button type="button" aria-label="Pose" title="Pose" onClick={() => onEdit(p.id)} className={iconBtn}><Move3d {...ICON_SM} /></button>

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { PartInfo, PartsFile } from "./parts";
+import { MARK_COLOURS } from "./markColours";
+import { isSupportHere, type Marks, type PartInfo, type PartsFile } from "./parts";
 
 // three.js is imported dynamically so it stays out of the main bundle.
 type Scene = import("./plateScene").PlateScene;
@@ -10,7 +11,7 @@ let generation = 0; // a fresh canvas per scene: a canvas whose WebGL context wa
 
 /** Read-only 3D plate: the bed, the no-print corner and each part at its edited pose; orbit and zoom with touch or mouse.
  *  `meshes` is the parsed parts file; `filamentColours` maps the file's colour numbers to hex. */
-export function PlateView({ parts, meshes, filamentColours = {}, edits, selected, onPick, onDrag, flags, ghosts, className = "" }: {
+export function PlateView({ parts, meshes, filamentColours = {}, edits, selected, onPick, onDrag, flags, ghosts, marks, className = "" }: {
   parts: PartInfo[]; meshes: PartsFile; filamentColours?: Record<number, string>; edits: Record<string, PartEdit>;
   selected?: string; onPick?: (id: string, faceNormal?: [number, number, number]) => void; className?: string;
   /** Editor only: dragging a part moves it by (dx, dy) mm on the bed. */
@@ -19,6 +20,8 @@ export function PlateView({ parts, meshes, filamentColours = {}, edits, selected
   flags?: Record<string, "off" | "corner" | null>;
   /** Draw skipped parts as faint ghosts. */
   ghosts?: boolean;
+  /** The designer's painted supports, drawn over the parts with a legend. */
+  marks?: Marks | null;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const scene = useRef<Scene | null>(null);
@@ -50,6 +53,12 @@ export function PlateView({ parts, meshes, filamentColours = {}, edits, selected
   useEffect(() => { if (ready) scene.current?.setSelected(selected); }, [ready, selected]);
   useEffect(() => { if (ready) scene.current?.setFlags(flags ?? {}); }, [ready, flags]);
   useEffect(() => { if (ready) scene.current?.setGhosts(!!ghosts); }, [ready, ghosts]);
+  useEffect(() => { if (ready) scene.current?.setMarks(marks ?? null); }, [ready, marks]);
+  const legend = useMemo(() => {
+    const files = marks ? [marks.base, ...Object.values(marks.added)].filter((f): f is PartsFile => !!f) : [];
+    const has = (yes: boolean) => files.some((f) => f.colours.some((s) => isSupportHere(s) === yes));
+    return [...(has(true) ? [["Support here", MARK_COLOURS.support]] : []), ...(has(false) ? [["No support here", MARK_COLOURS.none]] : [])];
+  }, [marks]);
   useEffect(() => {
     const el = canvas.current;
     if (!el || typeof ResizeObserver === "undefined") return;
@@ -61,6 +70,13 @@ export function PlateView({ parts, meshes, filamentColours = {}, edits, selected
   return (
     <div className={`relative overflow-hidden rounded-[16px] bg-[#0e0e10] ${className}`}>
       <canvas key={gen} ref={canvas} role="img" aria-label="3D plate view" className="block aspect-square max-h-[420px] w-full touch-none" />
+      {legend.length > 0 && !failed && (
+        <ul aria-label="Painted supports" className="pointer-events-none absolute bottom-3 left-3 flex flex-wrap gap-x-3 gap-y-1 rounded-full bg-black/60 px-3 py-1.5 text-xs font-medium">
+          {legend.map(([text, colour]) => (
+            <li key={text} className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: colour }} />{text}</li>
+          ))}
+        </ul>
+      )}
       {failed && <p className="absolute inset-0 grid place-items-center text-sm text-muted">3D view unavailable</p>}
     </div>
   );

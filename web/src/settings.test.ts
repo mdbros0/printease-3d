@@ -31,6 +31,8 @@ describe("groupSummary", () => {
       .toBe("On · Trees · plate only");
     expect(groupSummary("support", { supports: true, support_style: "grid", support_on_build_plate_only: false }))
       .toBe("On · Grid");
+    expect(groupSummary("support", { supports: true, support_style: "trees", support_coverage: "painted" }))
+      .toBe("On · Trees · painted only");
     expect(groupSummary("support", { supports: false })).toBe("Off");
   });
   it("summarises strength", () => {

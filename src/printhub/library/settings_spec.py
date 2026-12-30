@@ -54,7 +54,7 @@ _VALID: dict[str, tuple[str, ...]] = {
     "brim_type": ("no_brim", "outer_only", "inner_only", "outer_and_inner", "auto_brim", "brim_ears"),
     "wall_generator": ("classic", "arachne"),
     "support_style": ("grid", "snug", "trees"),
-    "support_coverage": ("auto", "critical"),
+    "support_coverage": ("auto", "critical", "painted"),
     "support_material": ("model", "1", "2", "3", "4"),
 }
 
@@ -90,8 +90,9 @@ SPEC: list[Setting] = [
                        "random=Random"), orca={"key": "seam_position"}),
     Setting("supports", "support", "Supports", "toggle", orca={"virtual": "supports"}),
     # "critical" = only sharp tips and cantilevers; Orca honours it for tree supports only
+    # "painted" = only where the designer painted supports or placed enforcers
     Setting("support_coverage", "support", "Support areas", "choice",
-            choices=_c("auto=Auto", "critical=Critical only"), orca={"virtual": "support_coverage"}),
+            choices=_c("auto=Auto", "critical=Critical only", "painted=Painted only"), orca={"virtual": "support_coverage"}),
     Setting("support_style", "support", "Support style", "choice",
             choices=_c("grid=Grid", "snug=Snug", "trees=Trees"), orca={"virtual": "support_style"}),
     Setting("support_material", "support", "Support material", "choice",
@@ -238,6 +239,9 @@ def to_orca(overrides: dict, process: str, support_tool: int | None = None) -> d
             out["support_critical_regions_only"] = "1" if coverage == "critical" else "0"
         if coverage == "critical":
             out["support_type"], out["support_style"] = _STYLE["trees"]
+        if coverage == "painted":
+            kind, look = _STYLE[style or preset_values(process)["support_style"]]
+            out["support_type"], out["support_style"] = kind.replace("(auto)", "(manual)"), look
         if support_tool is not None:
             out["support_filament"] = out["support_interface_filament"] = str(support_tool)
     pct = overrides.get("speed_pct")
@@ -284,7 +288,7 @@ def preset_values(process: str) -> dict[str, object]:
         out["support_style"] = "snug" if p.get("support_style") == "snug" else "grid"
     out["support_material"] = "model"
     critical = str(p.get("support_critical_regions_only", "0")).lower() in ("1", "true")
-    out["support_coverage"] = "critical" if critical else "auto"
+    out["support_coverage"] = "painted" if "manual" in str(p.get("support_type", "")) else "critical" if critical else "auto"
     out["speed_pct"] = 100
     return out
 

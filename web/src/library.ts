@@ -4,6 +4,8 @@ import { ApiError, api, uploadForm } from "./api";
 export interface Filament { index: number; colour: string | null; type: string }
 export interface Plate {
   index: number; name: string; objects: string[]; colours: number[]; missing_colours: number[]; thumbnail: string | null;
+  /** the designer painted supports, or placed support blockers or enforcers, on this plate */
+  support_marks?: boolean | null;
 }
 export interface ModelInfo {
   kind: string; app: string; filaments: Filament[]; plates: Plate[]; colours_known: boolean;
@@ -43,7 +45,7 @@ export interface PartInfo {
 export interface Setup {
   process?: string; overrides?: SettingValues; slots?: Record<string, number>; colour_mode?: "multi" | "single";
   single_slot?: number | null; parts?: PartEdit[] | null; bed_level?: boolean; plate_type?: "textured" | "smooth"; orient?: boolean; profiles?: Record<string, string>;
-  use_designer?: boolean;
+  use_designer?: boolean; keep_support_marks?: boolean;
 }
 export interface SavedSetup { setup: Setup; updated: string }
 
@@ -59,6 +61,7 @@ export interface Defaults {
 export interface SliceRequest {
   plate?: number; process?: string; overrides?: SettingValues; slots?: Record<string, number>;
   arrange?: boolean; parts?: PartEdit[] | null; bed_level?: boolean; plate_type?: "textured" | "smooth"; orient?: boolean; profiles?: Record<string, string>;
+  keep_support_marks?: boolean;
 }
 
 export const listModels = () => api<Model[]>("/api/library/models");
@@ -117,6 +120,9 @@ export const gcodeUrl = (sliceId: string) => `/api/slices/${enc(sliceId)}/gcode`
 
 /** Binary parts file of a plate (parsing it is the editor's job). */
 export const partsUrl = (modelId: string, plate: number) => `${plateUrl(modelId, plate)}/parts`;
+export const marksUrl = (modelId: string, plate: number) => `${plateUrl(modelId, plate)}/marks`;
+/** The marks of a model added to a plate as one part. */
+export const flatMarksUrl = (modelId: string) => `/api/library/models/${encodeURIComponent(modelId)}/flat/marks`;
 export const arrangeParts = (modelId: string, plate: number, parts: PartEdit[]) =>
   api<{ parts: PartEdit[]; unplaced?: string[] }>(`${plateUrl(modelId, plate)}/arrange`, { method: "POST", json: { parts } });
 
@@ -127,6 +133,9 @@ export const getFilaments = () => api<FilamentList>("/api/library/filaments");
 /** One entry of the slicing queue: the running slice first, then those waiting in order. */
 export interface ActiveSlice { id: string; model_id: string; model_name: string; plate: number; status: string; created: string; live: SliceLive }
 export const listActiveSlices = () => api<ActiveSlice[]>("/api/slices/active");
+/** A combine that runs (next to any slice) or waits for the one before it; `model_id` and `plate` are its first plate. */
+export interface CombineJob { id: string; name: string; running: boolean; plates: number; model_id: string; plate: number }
+export const listCombining = () => api<CombineJob[]>("/api/library/combining");
 
 export interface FilamentField { id: string; label: string; unit: string; min: number; max: number; step: number; warn: number | null }
 export interface FilamentEdit {

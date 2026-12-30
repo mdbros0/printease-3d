@@ -332,31 +332,49 @@ def _add_instances(xml: bytes, added: list[tuple[str, int]]) -> bytes:
 
 
 def add_models(src: Path, dst: Path, added: dict[str, AddedModel], ids: list[str], extruders: dict[str, int],
-               keep_order: bool = False) -> Path:
+               keep_order: bool = False, keep_support_marks: bool = True) -> Path:
     """`src` with the added models' objects (one new object per model, the mesh flattened and centred on its
     footprint, lowest point at z 0) and one build item per id of `ids` (`+model#k`), standing at the bed centre.
-    Each object gets plate and settings entries; `extruders[model]` is its (already mapped) extruder."""
-    from .parts import flatten_model
+    A model with support marks keeps its separate meshes as parts of that object instead, so the marks stay on them
+    (unless `keep_support_marks` is off). Each object gets plate and settings entries; `extruders[model]` is its (already mapped) extruder."""
+    from .parts import flatten_model, marked_pieces
 
     with zipfile.ZipFile(src) as z:
         rp = root_model_path(z)
         data = z.read(rp)
         items = _scan_items(z.read(rp))
         old_ids = _ids_of(z, items)
+        has_parts = "Metadata/model_settings.config" in z.namelist()   # else a blocker could not be told from the model
     top = max([int(m) for m in re.findall(rb'<object\b[^>]*?\bid="(\d+)"', data)] + [0])
     # keep_order: the objects and items follow `ids` (one-at-a-time printing goes in that order)
     order = list(ids) if keep_order else sorted(ids, key=lambda c: (c.split("#")[0], int(c.split("#")[1])))
     oid_of: dict[str, int] = {}
     meshes = b""
+    parts_of: dict[int, list[tuple[int, str]]] = {}   # object -> its parts (id, subtype), for a model with support marks
     for pid in order:
         mid = added_model(pid)
         if mid is None or mid not in added:
             raise ValueError(f"unknown model for part {pid}")
         if mid in oid_of:
             continue
+        am = added[mid]
+        flat = flatten_model(am.source, am.info, plate=am.plate)
+        n = am.plate if am.plate is not None else am.info.plates[0].index
+        pieces = marked_pieces(am.source, am.info, n, flat.offset) if keep_support_marks and has_parts else []
+        if pieces:
+            comps, kids = b"", []
+            for p in pieces:
+                top += 1
+                kids.append((top, p.subtype))
+                meshes += f'<object id="{top}" type="model">'.encode() + p.mesh + b"</object>"
+                comps += f'<component objectid="{top}" transform="{_fmt(p.transform)}"/>'.encode()
+            top += 1
+            oid_of[mid] = top
+            parts_of[top] = kids
+            meshes += f'<object id="{top}" name={quoteattr(am.name)} type="model"><components>'.encode() + comps + b"</components></object>"
+            continue
         top += 1
         oid_of[mid] = top
-        flat = flatten_model(added[mid].source, added[mid].info, plate=added[mid].plate)
         verts = "".join(f'<vertex x="{x:.5f}" y="{y:.5f}" z="{z_:.5f}"/>' for x, y, z_ in flat.verts)
         tris = "".join(f'<triangle v1="{a}" v2="{b}" v3="{c}"/>' for a, b, c in flat.tris)
         meshes += (f'<object id="{top}" name={quoteattr(added[mid].name)} type="model"><mesh><vertices>{verts}</vertices>'
@@ -381,13 +399,14 @@ def add_models(src: Path, dst: Path, added: dict[str, AddedModel], ids: list[str
                 b = blob.rfind(b"</build>")
                 blob = blob[:b] + tags + blob[b:]
             elif name == "Metadata/model_settings.config":
-                blob = _add_objects(blob, [(o, added[m].name, extruders.get(m, 1)) for m, o in oid_of.items()], inst)
+                blob = _add_objects(blob, [(o, added[m].name, extruders.get(m, 1)) for m, o in oid_of.items()], inst, parts_of)
             zo.writestr(name, blob, zipfile.ZIP_DEFLATED)
         zo.writestr(SIDECAR, json.dumps({"ids": old_ids + order}), zipfile.ZIP_DEFLATED)
     return dst
 
 
-def _add_objects(xml: bytes, objs: list[tuple[int, str, int]], inst: list[tuple[int, int]]) -> bytes:
+def _add_objects(xml: bytes, objs: list[tuple[int, str, int]], inst: list[tuple[int, int]],
+                 parts_of: dict[int, list[tuple[int, str]]] | None = None) -> bytes:
     root = ET.fromstring(xml)
     first_plate = next(iter(root.findall("plate")), None)
     at = list(root).index(first_plate) if first_plate is not None else len(root)
@@ -395,6 +414,9 @@ def _add_objects(xml: bytes, objs: list[tuple[int, str, int]], inst: list[tuple[
         o = ET.Element("object", id=str(oid))
         ET.SubElement(o, "metadata", key="name", value=name)
         ET.SubElement(o, "metadata", key="extruder", value=str(ext))
+        for pid, subtype in (parts_of or {}).get(oid, []):
+            part = ET.SubElement(o, "part", id=str(pid), subtype=subtype)
+            ET.SubElement(part, "metadata", key="name", value=name if subtype == "normal_part" else subtype.replace("_", " "))
         root.insert(at + k, o)
     if first_plate is not None:
         for oid, k in inst:
@@ -481,13 +503,15 @@ def _bounds(verts: np.ndarray, m12: list[float]) -> np.ndarray:
 
 
 def apply_edits(extracted: Path, out: Path, source_info: ModelInfo, plate: int, parts: list[dict],
-                added: dict[str, AddedModel] | None = None, extruder_map: dict[int, int] | None = None) -> list[list[float]]:
+                added: dict[str, AddedModel] | None = None, extruder_map: dict[int, int] | None = None,
+                keep_support_marks: bool = True) -> list[list[float]]:
     """Write `out` = `extracted` with the phone's edits: skipped parts removed (item, plate instance and
     assemble entry), kept parts given their transform (G-code frame -> file frame by -SHIFT) with z set so
     the lowest vertex of the FULL mesh is at 0. A part without `transform` keeps its pose (z still dropped).
     Parts the request does not list are left alone. Ids `oid#k` beyond the plate's own items are copies (more
     build items of that object); ids `+model#k` are instances of another library model (`added`), whose
-    extruder is the part's `colour` (default 1) through `extruder_map`. Returns the expected model footprint
+    extruder is the part's `colour` (default 1) through `extruder_map`; they bring their support marks along
+    unless `keep_support_marks` is off (the plate's own were kept or removed by `strip_3mf`). Returns the expected model footprint
     `[minx, miny, maxx, maxy]` (G-code frame) of each included part, in request order."""
     source_info.plate(plate)
     parts = validate_parts(parts)
@@ -512,7 +536,8 @@ def apply_edits(extracted: Path, out: Path, source_info: ModelInfo, plate: int, 
             if mid is not None and p["id"] in foreign and mid not in extr:
                 c = p.get("colour", 1)
                 extr[mid] = (extruder_map or {}).get(c, c)
-        base = add_models(base, out.with_name(out.stem + ".models.3mf"), added, foreign, extr)
+        base = add_models(base, out.with_name(out.stem + ".models.3mf"), added, foreign, extr,
+                          keep_support_marks=keep_support_marks)
         temps.append(base)
     with zipfile.ZipFile(base) as z:
         items = _scan_items(z.read(root_model_path(z)))

@@ -12,6 +12,7 @@ import zipfile
 from pathlib import Path
 
 from .settings_spec import normalize
+from .threemf import read_support_marks
 
 NOZZLE = 0.4
 # override ids that are spelled like the file's key
@@ -88,8 +89,9 @@ def designer_overrides(path: Path) -> dict[str, object]:
     kind = _one(ps, "support_type")
     if "enable_support" in changed and _one(ps, "enable_support") == "0":
         take("supports", False)
-    # "(manual)" means supports only where the designer painted them; auto supports would not be what they meant
-    if _one(ps, "enable_support") == "1" and "manual" not in kind:
+    # "(manual)" means supports only where the designer painted them; a file with nothing painted then has none
+    manual = "manual" in kind
+    if _one(ps, "enable_support") == "1" and (not manual or any(read_support_marks(path).values())):
         if changed & {"enable_support", "support_type", "support_style"}:
             take("supports", True)
             style = _one(ps, "support_style")
@@ -97,7 +99,9 @@ def designer_overrides(path: Path) -> dict[str, object]:
                 take("support_style", "trees")
             elif kind:
                 take("support_style", "snug" if style == "snug" else "grid")
-        if "support_critical_regions_only" in changed:
+        if manual and "supports" in found:
+            take("support_coverage", "painted")
+        elif "support_critical_regions_only" in changed:
             take("support_coverage", "critical" if _one(ps, "support_critical_regions_only") == "1" else "auto")
         for key in _SUPPORT:
             if key in changed and _one(ps, key):

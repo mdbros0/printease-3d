@@ -97,6 +97,19 @@ def test_support_critical_only_switches_to_trees():
         normalize({"supports": False, "support_coverage": "critical"}), DEFAULT_PROCESS)
 
 
+def test_support_only_where_painted():
+    def types(**o):
+        got = to_orca(normalize({"support_coverage": "painted", **o}), DEFAULT_PROCESS)
+        return got.get("support_type"), got.get("support_style")
+    assert types(supports=True, support_style="trees") == ("tree(manual)", "organic")
+    assert types(supports=True, support_style="snug") == ("normal(manual)", "snug")
+    preset = preset_values(DEFAULT_PROCESS)["support_style"]     # no style chosen: the preset's own
+    assert types(supports=True) == types(supports=True, support_style=preset)
+    assert types(supports=False) == (None, None)
+    assert to_orca(normalize({"support_coverage": "painted"}), DEFAULT_PROCESS)["support_critical_regions_only"] == "0"
+    assert to_orca(normalize({"support_coverage": "auto"}), DEFAULT_PROCESS).get("support_type") is None
+
+
 def test_support_fine_tuning_keys():
     got = to_orca(normalize({"support_interface_top_layers": 3, "support_interface_spacing": 0.2,
                              "support_object_xy_distance": 0.45, "bridge_no_support": True}), DEFAULT_PROCESS)

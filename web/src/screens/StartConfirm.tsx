@@ -3,7 +3,7 @@ import { useBackClose, useEscape } from "../backClose";
 import { useToast } from "../toast";
 import { control } from "../api";
 import { ArrowRight } from "lucide-react";
-import { BackButton, Banner, Button, ICON_SM, SectionTitle, Segmented, Toggle } from "../components/ui";
+import { BackButton, Banner, Button, ICON_SM, SectionTitle, Segmented, Toggle, TickBox } from "../components/ui";
 import { planTimes, schedulePrint, useExtra } from "../scheduled";
 
 import { SCHEDULED_CHANGED } from "../components/Scheduled";
@@ -242,8 +242,8 @@ export function StartConfirm({ file, status, onClose, initialMap, bedLevel: slic
             {plan && !planOk && secs > 0 && <p className="text-xs text-warn">{mode === "finish" && plan.start.getTime() <= Date.now()
               ? `That finish time is too soon: the print needs about ${duration(secs + extra.seconds)} including heating. Pick a later finish time or use Start now.`
               : "That is not within the next 24 hours."}</p>}
-            <label className="flex items-start gap-2 text-sm">
-              <input type="checkbox" checked={bedClear} onChange={(e) => setBedClear(e.target.checked)} className="mt-0.5 h-5 w-5 accent-[rgb(34,197,94)]" />
+            <label className="flex min-h-11 items-center gap-3 text-sm">
+              <TickBox checked={bedClear} onChange={setBedClear} />
               <span>The bed is clear and will stay clear until then</span></label>
             <p className="text-xs text-faint">It starts by itself only if nothing prints before then. You can cancel it on the Printer tab.</p>
           </section>

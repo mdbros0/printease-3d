@@ -187,3 +187,25 @@ describe("combining queued jobs", () => {
     expect(out).toHaveBeenCalled();
   });
 });
+
+describe("CombineSheet closed while it combines", () => {
+  it("refreshes the library when the model is there", async () => {
+    let finish = () => {};
+    mockApi(routes());
+    const plain = window.fetch;
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => (url === "/api/library/combine"
+      ? new Promise((r) => { finish = () => r(new Response(JSON.stringify({ model: { id: "n", name: "Head – combined" }, sources: [] }))); }) : plain(url, init)));
+    const refreshed = vi.fn();
+    window.addEventListener("printhub:refresh", refreshed);
+    const { unmount } = render(<CombineSheet models={[HEAD]} onClose={() => {}} onDone={() => {}} />);
+    await tick("Head · Plate 2");
+    await tick("Head · Plate 3");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Combine" })).toBeEnabled());
+    await userEvent.click(screen.getByRole("button", { name: "Combine" }));
+    expect(screen.getByText(/You can leave/)).toBeInTheDocument();
+    unmount();
+    finish();
+    await waitFor(() => expect(refreshed).toHaveBeenCalled());
+    window.removeEventListener("printhub:refresh", refreshed);
+  });
+});

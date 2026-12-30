@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
+import { useAway } from "../away";
 import { fileTools } from "../colourPlan";
 import { hoursText } from "../format";
 import { getDefaults, type Model } from "../library";
-import { Banner, Button, Segmented, Sheet } from "./ui";
+import { Banner, Button, Segmented, Sheet, TickBox } from "./ui";
 
 export interface CombineSource {
   model_id: string; plate: number; name: string; seconds: number | null; tool_changes: number | null;
@@ -175,14 +176,17 @@ export function CombineSheet({ models, onClose, onDone, initial, jobs = 0, onRem
     : colours > 1 ? "Colours swap on every layer where they meet" : "No colour swaps";
 
   const toggle = (p: Pick) => setPicked((cur) => (cur.some((x) => key(x) === key(p)) ? cur.filter((x) => key(x) !== key(p)) : [...cur, p]));
+  const { here, finished: finishedAway } = useAway();
   async function go() {
     setBusy(true); setError("");
     try {
       const r = await api<{ model: Model; sources: CombineSource[] }>("/api/library/combine", {
         method: "POST", json: { items: picked.map((p) => ({ model_id: p.model.id, plate: p.plate })), process, mode },
       });
+      if (!here.current) { finishedAway(`${r.model.name} is in your library`); return; }
       setResult(r);
     } catch (e) {
+      if (!here.current) { finishedAway(`Combine failed: ${(e as Error).message}`, "error"); return; }
       setError((e as Error).message);
     } finally {
       setBusy(false);
@@ -192,12 +196,13 @@ export function CombineSheet({ models, onClose, onDone, initial, jobs = 0, onRem
 
   return (
     <Sheet label="Combine plates" title="Combine plates" onClose={onClose}
-        footer={!result && (
+        footer={!result && (<>
+          {busy && <p className="mb-2 text-center text-xs text-muted">This can take a minute. You can leave; the model will be in your library.</p>}
           <div className="grid grid-cols-2 gap-3">
             <Button onClick={onClose}>Cancel</Button>
             <Button kind="primary" onClick={() => void go()} disabled={picked.length < 2 || tooMany || !process || busy}>{busy ? "Combining…" : "Combine"}</Button>
           </div>
-        )}>
+        </>)}>
         {result ? (
           <div className="space-y-3 text-sm">
             <p>{`Made "${result.model.name}". Open it and Slice to see the combined print time and colour swaps.`}</p>
@@ -219,8 +224,7 @@ export function CombineSheet({ models, onClose, onDone, initial, jobs = 0, onRem
                 return (
                   <li key={key(p)}>
                     <label className={`flex min-h-14 items-center gap-3 rounded-[12px] bg-raised px-3 py-2 text-sm ${on ? "ring-1 ring-accent" : ""}`}>
-                      <input type="checkbox" checked={on} onChange={() => toggle(p)} aria-label={`${m.name} · ${pl.name}`}
-                        className="h-5 w-5 shrink-0" style={{ accentColor: "var(--color-accent)" }} />
+                      <TickBox checked={on} onChange={() => toggle(p)} label={`${m.name} · ${pl.name}`} />
                       <img src={`/api/library/models/${m.id}/plates/${pl.index}/thumbnail`} alt="" loading="lazy"
                         onError={(e) => { e.currentTarget.style.visibility = "hidden"; }} className="h-10 w-10 shrink-0 object-contain" />
                       <span className="min-w-0 flex-1 truncate">{models.length > 1 ? `${m.name} · ${pl.name}` : pl.name}</span>

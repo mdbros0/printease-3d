@@ -3,7 +3,7 @@ import type { PartInfo as BasePart } from "../library";
 import { worldBounds } from "./transform";
 
 export interface PartInfo extends BasePart { offset: number; count: number }
-export interface PartsFile { origin: [number, number]; parts: PartInfo[]; positions: Float32Array; colours: Uint8Array }
+export interface PartsFile { origin: [number, number]; parts: PartInfo[]; positions: Float32Array; colours: Uint8Array; support_marks?: boolean }
 
 /** `u32 jsonLen | json | pad to 4 | f32[9 * tris] | u8[tris]` (already gunzipped). */
 export function parseParts(buf: ArrayBuffer): PartsFile {
@@ -21,6 +21,7 @@ export function parseParts(buf: ArrayBuffer): PartsFile {
     parts,
     positions: new Float32Array(buf, base, tris * 9),
     colours: new Uint8Array(buf, base + tris * 36, tris),
+    ...(head.support_marks === true ? { support_marks: true } : {}),
   };
 }
 
@@ -51,6 +52,23 @@ export async function loadFlat(modelId: string): Promise<PartsFile> {
     throw new Error(detail || `Could not read this model (${res.status})`);
   }
   return readParts(res);
+}
+
+/** The designer's support marks of a plate (`base`) and of the models added to it (`added`, by model id): files like a parts
+ *  file with only the marked faces, whose colours are the states below. */
+export interface Marks { base?: PartsFile; added: Record<string, PartsFile> }
+export const isSupportHere = (state: number) => state === 1 || state === 3;
+/** An enforcer or blocker box around an area, not paint on the model. */
+export const isMarkBox = (state: number) => state >= 3;
+export const loadMarks = loadParts;
+
+/** Where the marks of part `id` are: a copy has those of its object, an added model its own. */
+export function marksOf(marks: Marks, id: string): { file: PartsFile; part: PartInfo } | null {
+  const [oid] = id.split("#");
+  const file = id.startsWith("+") ? marks.added[oid.slice(1)] : marks.base;
+  const part = id.startsWith("+") ? file?.parts[0]
+    : file?.parts.find((p) => p.id === id) ?? file?.parts.find((p) => p.id.split("#")[0] === oid);
+  return file && part ? { file, part } : null;
 }
 
 /** A part's own (untransformed) triangles inside the plate's shared position buffer. */

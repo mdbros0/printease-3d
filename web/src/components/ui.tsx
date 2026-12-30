@@ -3,7 +3,7 @@
  *  chips and floating bars. Colours: accent = good or picked, warn = amber, danger = red. */
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useBackClose, useEscape } from "../backClose";
-import { ArrowLeft, ChevronRight, X, type LucideIcon } from "lucide-react";
+import { Check, ArrowLeft, ChevronRight, X, type LucideIcon } from "lucide-react";
 
 export const ICON = { size: 20, strokeWidth: 1.75 } as const;
 export const ICON_SM = { size: 16, strokeWidth: 1.75 } as const;
@@ -336,6 +336,19 @@ export function Swatches({ colours, max = 5 }: { colours: string[]; max?: number
         <span key={i} data-testid="colour-dot" className={`h-3 w-3 rounded-full shadow-[inset_0_0_0_1px_rgba(255,255,255,0.28)] ${i ? "ml-1" : ""}`} style={{ backgroundColor: c }} />
       ))}
       {colours.length > max && <span className="num ml-1 text-[11px] text-muted">{`+${colours.length - max}`}</span>}
+    </span>
+  );
+}
+
+/** The app's round tick, as a real checkbox (label it with a <label> around it or `label`). */
+export function TickBox({ checked, onChange, label, className = "" }: {
+  checked: boolean; onChange: (checked: boolean) => void; label?: string; className?: string;
+}) {
+  return (
+    <span className={`relative grid h-6 w-6 shrink-0 place-items-center ${className}`}>
+      <input type="checkbox" aria-label={label} checked={checked} onChange={(e) => onChange(e.target.checked)}
+        className="peer m-0 h-6 w-6 cursor-pointer appearance-none rounded-full border border-white/30 checked:border-accent checked:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent" />
+      <Check size={14} strokeWidth={3} aria-hidden className="pointer-events-none absolute text-black opacity-0 peer-checked:opacity-100" />
     </span>
   );
 }

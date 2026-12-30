@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Box, ChevronRight, Scissors, Upload } from "lucide-react";
+import { Box, ChevronRight, Combine, Scissors, Upload } from "lucide-react";
 import { uploadForm } from "../api";
 import { visibleInterval } from "../visibleInterval";
 import { ModelCard } from "../components/ModelCard";
@@ -8,7 +8,7 @@ import { EmptyState, SkeletonList } from "../components/feedback";
 import { ActionBar, Banner, Button, ICON, ICON_SM, Tabs } from "../components/ui";
 import { useFavourites } from "../favourites";
 import { useToast } from "../toast";
-import { deleteModels, listModels, uploadModel, type ActiveSlice, type Model } from "../library";
+import { deleteModels, listModels, uploadModel, type ActiveSlice, type CombineJob, type Model } from "../library";
 import { stageText } from "../components/Slicing";
 import type { PrinterState } from "../types";
 import { useDesktop } from "../useDesktop";
@@ -63,7 +63,6 @@ export function Library({ status }: { status: PrinterState | null }) {
   const desktop = useDesktop();
   const toast = useToast();
   const fav = useFavourites();
-  const queue = useSliceQueue();
   const [picking, setPicking] = useState(false);
   const [picked, setPicked] = useState<string[]>([]);
   const [query, setQuery] = useState("");
@@ -115,6 +114,7 @@ export function Library({ status }: { status: PrinterState | null }) {
     listModels().then(setModels, (e: Error) => setError(e.message));
   }, []);
   useEffect(load, [load]);
+  const queue = useSliceQueue(load);
   useEffect(() => {
     const on = () => { load(); setReloadKey((k) => k + 1); };
     window.addEventListener("printhub:refresh", on);
@@ -177,7 +177,7 @@ export function Library({ status }: { status: PrinterState | null }) {
   if (section === "queue") {
     return (
       <div className="px-4 pt-4">
-        <SliceQueue rows={queue.rows} onChanged={queue.refresh} onBack={() => navigate("library")}
+        <SliceQueue rows={queue.rows} combining={queue.combining} onChanged={queue.refresh} onBack={() => navigate("library")}
           onOpenModel={(id) => navigate(`library/model/${encodeURIComponent(id)}`)} />
       </div>
     );
@@ -218,7 +218,7 @@ export function Library({ status }: { status: PrinterState | null }) {
         )}
       </header>
 
-      {queue.rows && queue.rows.length > 0 && <SliceQueueBanner rows={queue.rows} onOpen={() => navigate("library/queue")} />}
+      {(queue.rows?.length ?? 0) + queue.combining.length > 0 && <SliceQueueBanner rows={queue.rows ?? []} combining={queue.combining} onOpen={() => navigate("library/queue")} />}
 
       <div className="mb-4">
         <Tabs label="Library sections" value={section} options={SECTIONS} onChange={(id) => navigate(id === "models" ? "library" : `library/${id}`)} />
@@ -295,17 +295,21 @@ export function Library({ status }: { status: PrinterState | null }) {
   );
 }
 
-/** Shown only while something is slicing: what runs now, how many wait, and a way into the queue. */
-function SliceQueueBanner({ rows, onOpen }: { rows: ActiveSlice[]; onOpen: () => void }) {
-  const first = rows[0];
-  const waiting = rows.length - 1;
-  const pct = Math.round(first.live.progress * 100);
+/** Shown only while something is slicing or combining: what runs now, how many wait, and a way into the queue. */
+function SliceQueueBanner({ rows, combining, onOpen }: { rows: ActiveSlice[]; combining: CombineJob[]; onOpen: () => void }) {
+  const first: ActiveSlice | undefined = rows[0];
+  const job = first ? undefined : combining[0];
+  // a combine runs next to a slice, so it only counts as waiting when it is
+  const waiting = Math.max(0, rows.length - 1) + combining.filter((j) => j !== job && !j.running).length;
+  const also = first && combining.some((j) => j.running);
+  const now = first ? (first.live.stage === "slicing" ? `${Math.round(first.live.progress * 100)}%` : stageText({ status: first.status, live: first.live } as never))
+    : `${job!.plates} plates`;
   return (
     <button type="button" onClick={onOpen} aria-label="Open the slicing queue" className="mb-4 flex w-full items-center gap-3 rounded-[16px] bg-card p-3 text-left">
-      <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-accent/15 text-accent"><Scissors {...ICON_SM} /></span>
+      <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-accent/15 text-accent">{first ? <Scissors {...ICON_SM} /> : <Combine {...ICON_SM} />}</span>
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-sm font-semibold">Slicing {first.model_name}</span>
-        <span className="num block text-xs text-muted">{first.live.stage === "slicing" ? `${pct}%` : stageText({ status: first.status, live: first.live } as never)}{waiting > 0 ? ` · ${waiting} waiting` : ""}</span>
+        <span className="block truncate text-sm font-semibold">{first ? `Slicing ${first.model_name}` : `Combining ${job!.name}`}</span>
+        <span className="num block text-xs text-muted">{now}{also ? " · also combining" : ""}{waiting > 0 ? ` · ${waiting} waiting` : ""}</span>
       </span>
       <ChevronRight {...ICON_SM} className="shrink-0 text-faint" />
     </button>

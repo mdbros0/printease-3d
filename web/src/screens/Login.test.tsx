@@ -42,6 +42,30 @@ describe("Login", () => {
     expect(alert).toHaveTextContent(/tailscale/i);
   });
 
+  it("can show the PIN while typing", async () => {
+    render(<Login onLoggedIn={() => {}} />);
+    const pin = screen.getByLabelText("PIN");
+    await userEvent.type(pin, "4826");
+    expect(pin).toHaveAttribute("type", "password");
+    await userEvent.click(screen.getByRole("button", { name: "Show PIN" }));
+    expect(pin).toHaveAttribute("type", "text");
+    await userEvent.click(screen.getByRole("button", { name: "Hide PIN" }));
+    expect(pin).toHaveAttribute("type", "password");
+  });
+
+  it("after a wrong PIN is ready for another try, and typing clears the message", async () => {
+    mockFetch(401, { detail: "wrong PIN" });
+    render(<Login onLoggedIn={() => {}} />);
+    const pin = screen.getByLabelText("PIN");
+    await userEvent.type(pin, "0000");
+    await userEvent.click(screen.getByRole("button", { name: "Log in" }));
+    await screen.findByRole("alert");
+    await waitFor(() => expect(pin).toHaveFocus());
+    expect(pin).toHaveValue("");
+    await userEvent.type(pin, "4");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("explains the lockout", async () => {
     mockFetch(429, { detail: "too many attempts; try again in 5 minutes" });
     render(<Login onLoggedIn={() => {}} />);

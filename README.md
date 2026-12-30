@@ -101,7 +101,7 @@ PowerShell. For Claude Desktop, paste the copied text into its settings file.
 | **Anywhere** | An app on your phone's home screen, private access away from home, PIN login, PC browser too |
 | **Find** | Printables, MakerWorld and Thingiverse in one search, saved models, comments and reviews, upload, share from your phone (Android) |
 | **Prepare** | Scale, rotate, mirror, move, lay on a face, copies, several models on one plate, auto-arrange, auto-orient for STL files |
-| **Slice** | Presets, your own presets, the designer's settings, supports (trees, critical areas only), walls, infill, ironing, seams, brim, prime tower, textured or smooth plate |
+| **Slice** | Presets, your own presets, the designer's settings, supports (trees, critical areas only, the ones the designer painted), walls, infill, ironing, seams, brim, prime tower, textured or smooth plate |
 | **Colour** | CANVAS slot matching, painted models, one-colour mode, spool shortage warning, auto refill |
 | **Check** | 3D toolpath by filament, line type or speed, layer slider and playback, compare two slices, cost before you print |
 | **Print** | Send, start, queue, start later, finish by, projects with copies and progress |

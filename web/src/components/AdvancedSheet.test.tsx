@@ -52,6 +52,21 @@ describe("AdvancedSheet", () => {
     expect(onChange).toHaveBeenLastCalledWith("support_style", "grid");
   });
 
+  it("offers Painted only just where there are painted supports", () => {
+    mockApi({ "GET /api/settings/presets": { body: [] } });
+    const spec: SettingsSpec = { groups: [["support", "Support"]], settings: [
+      { id: "support_coverage", group: "support", label: "Support areas", kind: "choice", unit: "", min: null, max: null, step: null,
+        choices: [["auto", "Auto"], ["critical", "Critical only"], ["painted", "Painted only"]] }] };
+    const at = (support_coverage: string, marks: boolean) => props({ spec, group: "support", marks, preset: { support_coverage } });
+    const { rerender } = render(<AdvancedSheet {...at("auto", false)} />);
+    expect(screen.queryByText("Painted only")).toBeNull();
+    rerender(<AdvancedSheet {...at("auto", true)} />);
+    // three long labels do not fit beside the name on a phone: a list instead of buttons
+    expect(within(screen.getByRole("combobox", { name: "Support areas" })).getByText("Painted only")).toBeInTheDocument();
+    rerender(<AdvancedSheet {...at("painted", false)} />);   // already chosen: shown as it is
+    expect(screen.getByRole("combobox", { name: "Support areas" })).toHaveValue("painted");
+  });
+
   it("lets a number be typed, kept in range", async () => {
     mockApi({ "GET /api/settings/presets": { body: [] } });
     const onChange = vi.fn();

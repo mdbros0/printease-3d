@@ -2,7 +2,7 @@
 
 A piece is a set of triangles joined by shared corners. An inside-out shell is a cavity and stays with the piece
 around it. Pieces already on the bed keep their places; if any stands higher (an assembled model), all are put on the
-bed and OrcaSlicer arranges them. Pieces that don't fit one plate together are still split (untick some, then arrange).
+bed and OrcaSlicer arranges them. The designer's painted supports stay on their faces. Pieces that don't fit one plate together are still split (untick some, then arrange).
 """
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ import numpy as np
 from orcaslicer_mcp import orca
 
 from .combine import _items, _key, _with_filaments
-from .parts import _apply, _Model, _plate_entries
+from .parts import MarkedPiece, _apply, _Model, _plate_entries, marked_pieces
 from .slicing import MACHINE, VENDOR
 from .threemf import MODIFIER_SUBTYPES, ModelInfo
 
@@ -42,6 +42,36 @@ class _Piece:
     verts: np.ndarray
     tris: np.ndarray
     tool: int
+    codes: list[str | None] | None = None   # painted supports per triangle
+    mirrored: bool = False   # `verts` have x negated, and the part's place mirrors them back
+
+
+LOST_PAINT = "has painted supports that splitting would lose"
+WHOLE = {"4", "8"}   # codes of a face painted all over, the same from any corner
+
+
+def _mirrors(m12: list[float]) -> bool:
+    return np.linalg.det(np.array(m12[:9]).reshape(3, 3)) < 0
+
+
+def _painted_mesh(pieces: list[MarkedPiece], name: str) -> tuple[np.ndarray, np.ndarray, list[str | None], bool]:
+    """One part's meshes joined on the plate: (verts, tris, codes, mirrored). A code for a partly painted face counts from the
+    face's first corner, so corners are never reordered: a mirrored part gets its x negated instead."""
+    mirrored = _mirrors(pieces[0].transform)
+    verts, tris, codes, n = [], [], [], 0
+    for p in pieces:
+        v, t, c = p.arrays()
+        v = _apply(p.transform, v)
+        if _mirrors(p.transform) != mirrored:   # these must be turned round after all
+            if any(x and x not in WHOLE for x in c):
+                raise SplitError(f"{name} {LOST_PAINT}")
+            t = t[:, ::-1]
+        verts.append(v)
+        tris.append(t + n)
+        codes += c
+        n += len(v)
+    v = np.concatenate(verts)
+    return v * [-1, 1, 1] if mirrored else v, np.concatenate(tris), codes, mirrored
 
 
 def _components(n: int, tris: np.ndarray) -> np.ndarray:
@@ -63,11 +93,12 @@ def _components(n: int, tris: np.ndarray) -> np.ndarray:
             lab = up
 
 
-def _loose(verts: np.ndarray, tris: np.ndarray) -> list[tuple[np.ndarray, np.ndarray]]:
-    """(verts, tris) of each loose piece, largest volume first."""
+def _loose(verts: np.ndarray, tris: np.ndarray) -> list[tuple[np.ndarray, np.ndarray, np.ndarray]]:
+    """(verts, tris, which of `tris` they were) of each loose piece, largest volume first."""
     uniq, inv = np.unique(np.round(verts, 5), axis=0, return_inverse=True)
     t = inv.reshape(-1)[tris]
-    t = t[(t[:, 0] != t[:, 1]) & (t[:, 1] != t[:, 2]) & (t[:, 0] != t[:, 2])]
+    which = np.flatnonzero((t[:, 0] != t[:, 1]) & (t[:, 1] != t[:, 2]) & (t[:, 0] != t[:, 2]))
+    t = t[which]
     if not len(t):
         return []
     _, comp = np.unique(_components(len(uniq), t)[t[:, 0]], return_inverse=True)
@@ -93,7 +124,7 @@ def _loose(verts: np.ndarray, tris: np.ndarray) -> list[tuple[np.ndarray, np.nda
     for i in sorted(keep, key=lambda i: -abs(vol[i])):
         mine = t[group == i]
         used, local = np.unique(mine, return_inverse=True)
-        out.append((uniq[used], local.reshape(-1, 3)))
+        out.append((uniq[used], local.reshape(-1, 3), which[group == i]))
     return out
 
 
@@ -105,9 +136,12 @@ def _write(pieces: list[_Piece], dst: Path) -> Path:
         lo, hi = p.verts.min(axis=0), p.verts.max(axis=0)
         c = np.array([(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, lo[2]])   # each part turns and moves about its own middle
         v = "".join(f'<vertex x="{x:.5f}" y="{y:.5f}" z="{z:.5f}"/>' for x, y, z in (p.verts - c).tolist())
-        t = "".join(f'<triangle v1="{a}" v2="{b}" v3="{d}"/>' for a, b, d in p.tris.tolist())
+        codes = p.codes or [None] * len(p.tris)
+        t = "".join(f'<triangle v1="{a}" v2="{b}" v3="{d}"' + (f" paint_supports={quoteattr(k)}/>" if k else "/>")
+                    for (a, b, d), k in zip(p.tris.tolist(), codes))
+        sx, cx = (-1, -c[0]) if p.mirrored else (1, c[0])
         objs.append(f'<object id="{i}" name={quoteattr(p.name)} type="model"><mesh><vertices>{v}</vertices><triangles>{t}</triangles></mesh></object>')
-        items.append(f'<item objectid="{i}" transform="1 0 0 0 1 0 0 0 1 {c[0]:.5f} {c[1]:.5f} {c[2]:.5f}" printable="1"/>')
+        items.append(f'<item objectid="{i}" transform="{sx} 0 0 0 1 0 0 0 1 {cx:.5f} {c[1]:.5f} {c[2]:.5f}" printable="1"/>')
         conf.append(f'<object id="{i}"><metadata key="name" value={quoteattr(p.name)}/><metadata key="extruder" value="{p.tool}"/></object>')
         inst.append(f'<model_instance><metadata key="object_id" value="{i}"/><metadata key="instance_id" value="0"/></model_instance>')
     with zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED) as z:
@@ -142,6 +176,9 @@ def split_plate(source: Path, info: ModelInfo, plate: int, name: str, process: s
             raise SplitError(f"{e.info.name} has several colours, which splitting would lose")
     if is_3mf:
         _refuse_modifiers(source, {e.info.object_id for e in entries})
+    painted: dict[str, list[MarkedPiece]] = {}
+    for p in marked_pieces(source, info, plate, (0.0, 0.0, 0.0)):
+        painted.setdefault(p.part, []).append(p)
     union: list[tuple[str, str]] = []
     pieces: list[_Piece] = []
     for e in entries:
@@ -151,12 +188,21 @@ def split_plate(source: Path, info: ModelInfo, plate: int, name: str, process: s
         m = e.info.transform
         m12 = [m[i] for i in (0, 1, 2, 4, 5, 6, 8, 9, 10, 12, 13, 14)]
         v, t, _c = e.mesh
-        if np.linalg.det(np.array(m12[:9]).reshape(3, 3)) < 0:   # mirrored: keep the faces pointing out
-            t = t[:, ::-1]
-        loose = _loose(_apply(m12, v), t)
+        codes, mirrored = None, False
+        if any(b"paint_supports=" in p.mesh for p in painted.get(e.info.id, [])):
+            faces = len(t)
+            v, t, codes, mirrored = _painted_mesh(painted[e.info.id], e.info.name)
+            if len(t) != faces:
+                raise SplitError(f"{e.info.name} {LOST_PAINT}")
+        else:
+            v = _apply(m12, v)
+            if _mirrors(m12):   # keep the faces pointing out
+                t = t[:, ::-1]
+        loose = _loose(v, t)
         label = name if len(entries) == 1 else e.info.name
-        for i, (pv, pt) in enumerate(loose, 1):
-            pieces.append(_Piece(f"{label} {i}" if len(loose) > 1 else label, pv, pt, union.index(k) + 1))
+        for i, (pv, pt, which) in enumerate(loose, 1):
+            pieces.append(_Piece(f"{label} {i}" if len(loose) > 1 else label, pv, pt, union.index(k) + 1,
+                                 [codes[j] for j in which] if codes else None, mirrored))
     if len(pieces) > MAX_PIECES:
         raise SplitError(f"This model has {len(pieces)} loose pieces, too many to split (the limit is {MAX_PIECES})")
     if len(pieces) < 2:

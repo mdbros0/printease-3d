@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { DesignerNotes } from "../components/DesignerNotes";
 import { api } from "../api";
+import { useAway } from "../away";
 import { ConfirmSheet } from "../components/ConfirmSheet";
 import { PartsList } from "../components/PartsList";
 import { CircleCheck, Combine, CircleX, Clock, Hourglass, Loader, Trash2, Weight } from "lucide-react";
@@ -12,13 +13,16 @@ import { fileTools } from "../colourPlan";
 import type { Model, SliceRow } from "../library";
 import type { PrinterState } from "../types";
 import { useDesktop } from "../useDesktop";
+import { visibleInterval } from "../visibleInterval";
 import { SliceResult } from "./SliceResult";
 import { PrintSetup } from "./PrintSetup";
 import { AddToProject } from "./Projects";
 import { SliceCompare } from "../components/SliceCompare";
 import { CombineSheet } from "../components/CombineSheet";
 
-type Detail = Model & { slices: SliceRow[] };
+type Detail = Model & { slices: SliceRow[]; combined?: boolean;
+  /** The last "Combine again" of this model, also when it was started before leaving the page. */
+  rebuild?: { busy: boolean; model_id: string | null; error: string | null } | null };
 
 const dot = "h-3 w-3 rounded-full border border-white/20";
 
@@ -74,6 +78,23 @@ export function ModelPage({ together, onTogether, modelId, status, onBack, onDel
   }
   const [plate, setPlate] = useState(1);
   const [combining, setCombining] = useState(false);
+  const [again, setAgain] = useState({ busy: false, error: "" });
+  async function combineAgain() {
+    setAgain({ busy: true, error: "" });
+    try {
+      const r = await api<{ model: Model }>(`/api/library/models/${encodeURIComponent(modelId)}/combined/again`, { method: "POST" });
+      if (!here.current) { finishedAway(`${r.model.name} is in your library`); return; }
+      setAgain({ busy: false, error: "" });
+      onOpenModel?.(r.model.id);
+    } catch (e) {
+      if (!here.current) { finishedAway(`Combine again failed: ${(e as Error).message}`, "error"); return; }
+      // the phone may only have lost the connection: the laptop knows whether it is still at it
+      const now = await api<Detail>(`/api/library/models/${encodeURIComponent(modelId)}`).catch(() => null);
+      if (now?.rebuild) setModel((m) => (m ? { ...m, rebuild: now.rebuild } : m));
+      setAgain({ busy: false, error: now?.rebuild?.busy || now?.rebuild?.model_id ? "" : (e as Error).message });
+    }
+  }
+  const { here, finished: finishedAway } = useAway();
   const [opened, setOpened] = useState<SliceRow | null>(null);
   const [picking, setPicking] = useState<string[] | null>(null);
   const pick = (s: SliceRow) => setPicking((p) => (p ? (p.includes(s.id) ? p.filter((x) => x !== s.id) : [...p, s.id].slice(-2)) : p));
@@ -89,6 +110,27 @@ export function ModelPage({ together, onTogether, modelId, status, onBack, onDel
     }, (e: Error) => live && setError(e.message));
     return () => { live = false; };
   }, [modelId]); // eslint-disable-line react-hooks/exhaustive-deps -- initialPlate only matters on first load
+
+  // still being read, or combined again since before this page opened: look until that is over
+  const reading = model?.status === "reading", rebuilding = !!model?.rebuild?.busy;
+  useEffect(() => {
+    if (!reading && !rebuilding) return;
+    let live = true;
+    const stop = visibleInterval(() => {
+      api<Detail>(`/api/library/models/${encodeURIComponent(modelId)}`).then((m) => {
+        if (!live) return;
+        if (reading) {
+          if (m.status === "reading") return;
+          setModel(m);
+          setPlate(m.info?.plates.find((p) => p.index === initialPlate)?.index ?? m.info?.plates[0]?.index ?? 1);
+        } else if (!m.rebuild?.busy) {
+          setModel((cur) => (cur ? { ...cur, rebuild: m.rebuild } : cur));
+          window.dispatchEvent(new Event("printhub:refresh"));
+        }
+      }, () => {});
+    }, 2000);
+    return () => { live = false; stop(); };
+  }, [reading, rebuilding, modelId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // the slice just viewed may be new or have finished meanwhile; if the reload fails the old list stays
   const closeSlice = () => {
@@ -161,6 +203,18 @@ export function ModelPage({ together, onTogether, modelId, status, onBack, onDel
           </div>
           {info.plates.length > 1 && (
             <Button className="w-full" onClick={() => setCombining(true)}><Combine {...ICON_SM} />Combine plates</Button>
+          )}
+          {model.combined && (
+            <div>
+              <Button className="w-full" disabled={again.busy || rebuilding} onClick={() => void combineAgain()}><Combine {...ICON_SM} />{again.busy || rebuilding ? "Combining…" : "Combine again"}</Button>
+              <p className="mt-1 text-center text-xs text-muted">{again.busy || rebuilding ? "This can take a minute. You can leave this page." : "Makes a new copy from the original plates. This one stays."}</p>
+              {!again.busy && model.rebuild?.model_id && (
+                <Button className="mt-2 w-full" onClick={() => onOpenModel?.(model.rebuild!.model_id!)}>Open the new copy</Button>
+              )}
+              {!again.busy && (again.error || model.rebuild?.error) && (
+                <div className="mt-2"><Banner kind="error" role="alert">{again.error || model.rebuild!.error}</Banner></div>
+              )}
+            </div>
           )}
           <DesignerNotes modelId={model.id} />
           {combining && <CombineSheet models={[model]} onClose={() => setCombining(false)}

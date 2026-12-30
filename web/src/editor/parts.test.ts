@@ -1,7 +1,7 @@
-import { editedFootprints, footprints, parseParts, type PartsFile } from "./parts";
+import { editedFootprints, footprints, marksOf, parseParts, type PartsFile } from "./parts";
 
-function build(parts: object[], tris: number): ArrayBuffer {
-  const head = new TextEncoder().encode(JSON.stringify({ version: 1, origin: [10, -20], parts }));
+function build(parts: object[], tris: number, extra: object = {}): ArrayBuffer {
+  const head = new TextEncoder().encode(JSON.stringify({ version: 1, origin: [10, -20], parts, ...extra }));
   const pad = (-(4 + head.length)) & 3;
   const buf = new ArrayBuffer(4 + head.length + pad + tris * 37);
   new DataView(buf).setUint32(0, head.length, true);
@@ -23,6 +23,11 @@ describe("parseParts", () => {
     expect(r.positions).toHaveLength(27);
     expect(r.positions[26]).toBe(26);
     expect(Array.from(r.colours)).toEqual([1, 2, 3]);
+  });
+  it("says when the model has the designer's support marks", () => {
+    const parts = [part("+", 0, 1, [0, 0, 0, 1, 1, 1])];
+    expect(parseParts(build(parts, 1, { support_marks: true })).support_marks).toBe(true);
+    expect(parseParts(build(parts, 1))).not.toHaveProperty("support_marks");
   });
   it("rejects a truncated file", () => {
     expect(() => parseParts(build([part("1#0", 0, 2, [0, 0, 0, 1, 1, 1])], 2).slice(0, 60))).toThrow(/truncated/);
@@ -52,5 +57,18 @@ describe("editedFootprints", () => {
       { id: "b", include: false, transform: T(50, 50) },
     ]);
     expect(out).toEqual([[[100, 20], [110, 20], [110, 30], [100, 30]]]);
+  });
+});
+
+describe("marksOf", () => {
+  const file = (...ids: string[]) => ({ origin: [0, 0], positions: new Float32Array(0), colours: new Uint8Array(0),
+    parts: ids.map((id) => ({ id })) }) as unknown as PartsFile;
+  const marks = { base: file("1#0", "2#0", "2#1"), added: { aaa: file("+") } };
+  it("finds a part's marks, a copy's from its object and an added model's from that model", () => {
+    expect(marksOf(marks, "2#1")).toEqual({ file: marks.base, part: { id: "2#1" } });
+    expect(marksOf(marks, "1#5")?.part.id).toBe("1#0");
+    expect(marksOf(marks, "+aaa#2")).toEqual({ file: marks.added.aaa, part: { id: "+" } });
+    expect(marksOf(marks, "3#0")).toBeNull();
+    expect(marksOf(marks, "+bbb#0")).toBeNull();
   });
 });

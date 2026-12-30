@@ -55,6 +55,7 @@ def _own_orca(data_dir: Path) -> Path | None:
 
 def activate(data_dir: Path) -> None:
     """Point the slicing code at the downloaded copies. A path the user set, or profiles next to the code, win."""
+    os.environ["ORCA_USER_PROFILES"] = str(data_dir / "user_profiles")  # the user's own presets and filament copies
     mine = _profiles(data_dir)
     if (mine / VENDOR).is_dir() and not (orca.REPO_PROFILES / VENDOR).is_dir():
         os.environ.setdefault("ORCASLICER_PROFILES", str(mine))

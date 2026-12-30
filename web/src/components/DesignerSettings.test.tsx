@@ -31,7 +31,7 @@ describe("DesignerSettings", () => {
 
   it("keeps a choice that turns a designer setting back to the preset's value", () => {
     const v = { process: "p", overrides: { supports: false }, slots: {}, colourMode: "multi", singleSlot: null, parts: null,
-      bedLevel: true, plateType: "textured", orient: false, profiles: {}, useDesigner: true } as SetupValues;
+      bedLevel: true, plateType: "textured", orient: false, profiles: {}, keepMarks: true, useDesigner: true } as SetupValues;
     expect(setupBody(v, baseValues(preset, designer, true)).overrides).toEqual({ supports: false });
   });
 });
