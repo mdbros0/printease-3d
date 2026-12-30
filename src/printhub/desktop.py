@@ -37,6 +37,7 @@ FIRST_PORT = 8484
 RETRY_S = (2, 5, 10, 30)  # wait before starting a stopped server again; the last one repeats
 STEADY_S = 60  # ran this long: the next stop counts as the first again
 CHECK_FIRST_S, CHECK_EVERY_S = 60, 24 * 3600
+WAKE_S = 600  # how often to see whether a check is due: one long sleep would stand still while the PC sleeps
 TROUBLE = 3  # stops in a row before the person is told
 
 log = logging.getLogger("printease")
@@ -272,8 +273,8 @@ class Tray:
         import win32gui
 
         m = win32gui.CreatePopupMenu()
-        new = self.updates.release if self.updates else None
-        for item, text in (*(((self.SHOW_UPDATE, f"Update to {new.version}"), (None, "")) if new else ()),
+        new = self.updates.found() if self.updates else None
+        for item, text in (*(((self.SHOW_UPDATE, f"Update to {new['version']}"), (None, "")) if new else ()),
                            (self.OPEN, f"Open {NAME}"), (self.PHONE, "Use on your phone"), (None, ""),
                            (self.AUTOSTART, "Start with Windows"), (self.QUIT, "Quit")):
             flags = win32con.MF_SEPARATOR if item is None else win32con.MF_STRING
@@ -310,7 +311,6 @@ class Updates:
 
     def __init__(self, data_dir: Path, current: str, notify, run=subprocess.Popen, client=httpx.Client) -> None:
         self.data_dir, self.current, self.notify, self.run, self.client = data_dir, current, notify, run, client
-        self.release: update.Release | None = None
         self._busy = threading.Lock()
 
     def start(self) -> None:
@@ -319,20 +319,32 @@ class Updates:
     def _loop(self) -> None:
         shutil.rmtree(self.data_dir / "update", ignore_errors=True)  # the installer of the last update
         time.sleep(CHECK_FIRST_S)
+        self.check()
         while True:
-            self.check()
-            time.sleep(CHECK_EVERY_S)
+            time.sleep(WAKE_S)
+            if update.due(self.data_dir, CHECK_EVERY_S):
+                self.check()
+            else:
+                self.tell()  # the app may have found one
+
+    def found(self) -> dict | None:
+        return update.found(self.data_dir, self.current)
 
     def check(self) -> None:
-        with self.client() as c:
-            r = update.latest(c)
-        if r is None or not update.newer(r.version, self.current):
-            return
-        known = update.found(self.data_dir, self.current)
-        self.release = r
-        if known is None or known["version"] != r.version:  # say it once per version
-            update.save(self.data_dir, r.version)
-            self.notify(f"Version {r.version} is ready. Click the icon and choose Me > Settings to update.")
+        try:
+            with self.client() as c:
+                update.check(self.data_dir, self.current, c)
+        except (update.UpdateError, OSError) as e:
+            log.info("no update check: %s", e)
+        self.tell()
+
+    def tell(self) -> None:
+        new = self.found()
+        try:
+            if new and update.tell(self.data_dir, new["version"]):
+                self.notify(f"Version {new['version']} is ready. Click the icon and choose Me > Settings to update.")
+        except OSError as e:
+            log.info("could not note the update: %s", e)
 
     def install(self) -> None:
         threading.Thread(target=self._install, daemon=True).start()
@@ -342,9 +354,9 @@ class Updates:
             return
         try:
             with self.client() as c:
-                r = update.latest(c) or self.release
-                if r is None or not update.newer(r.version, self.current):
-                    raise update.UpdateError("The new version could not be found. Check the internet connection")
+                r = update.look(c)
+                if not update.newer(r.version, self.current):
+                    raise update.UpdateError("There is no newer version any more")
                 update.save(self.data_dir, r.version)
                 exe = update.download(c, r, self.data_dir / "update")
             log.info("installing %s", r.version)

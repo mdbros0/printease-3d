@@ -210,7 +210,8 @@ def test_assistant_command_only_in_the_installed_copy(env, monkeypatch):
 
 def test_config_exposes_caps_for_the_ui(env):
     app, link, c = env
-    assert c.get("/api/config").json() == {"max_nozzle_c": 300, "max_bed_c": 110, "max_jog_mm": 50, "power": False, "version": status.version(), "update": None}
+    assert c.get("/api/config").json() == {"max_nozzle_c": 300, "max_bed_c": 110, "max_jog_mm": 50, "power": False, "version": status.version(), "update": None,
+                                             "checked": None, "can_update": False}
     c.cookies.clear()
     assert c.get("/api/config").status_code == 401
 

@@ -17,4 +17,4 @@ export interface PrinterState {
 }
 
 export const SPEED_MODES = ["Silent", "Balanced", "Sport", "Ludicrous"];
-export interface Caps { max_nozzle_c: number; max_bed_c: number; max_jog_mm: number; power?: boolean; version?: string; update?: { version: string; error: string } | null }
+export interface Caps { max_nozzle_c: number; max_bed_c: number; max_jog_mm: number; power?: boolean; version?: string; update?: { version: string; error: string } | null; checked?: number | null; can_update?: boolean }

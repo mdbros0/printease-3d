@@ -17,9 +17,9 @@ For the Elegoo Centauri Carbon 2, on a Windows 10 or 11 PC (64-bit) on the same 
   carries on without it.
 - **Models from the web:** find them in *Library > Browse*. If a site wants you to sign in, press *Open* and download
   the file there; on the PC it is added to your library by itself.
-- **Update:** the app asks GitHub once a day for a newer version and shows an **Update** button in *Me > Settings* and in
-  the green icon's menu. Nothing installs until you press it, and it waits while something prints or slices. Your
-  library and settings stay. To turn the daily check off, put `check_updates = false` in
+- **Update:** the app asks GitHub for a newer version once a day and when you open it, and shows an **Update** button in *Me > Settings* and in
+  the green icon's menu. **Check for updates** there looks right away. Nothing installs until you press it, and it waits while something prints or slices. Your
+  library and settings stay. To turn the automatic check off, put `check_updates = false` in
   `%LOCALAPPDATA%\PrintEase 3D\settings.toml` and restart the app. Opening a newer installer yourself works too.
 - **Remove:** Windows Settings > Apps. It asks whether to delete your library, history and settings too. The phone
   address is switched off; remove the app from your phone's home screen yourself. Your own OrcaSlicer is never touched.

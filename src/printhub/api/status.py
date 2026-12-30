@@ -6,6 +6,7 @@ import sys
 from dataclasses import asdict
 from pathlib import Path
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.encoders import jsonable_encoder
 
@@ -61,6 +62,22 @@ def start_update(request: Request, p: auth.Principal = Depends(auth.require_app)
     return {"started": True}
 
 
+@router.post("/update/check")
+def check_update(request: Request, auto: bool = False, p: auth.Principal = Depends(auth.require_app)) -> dict:
+    """Look for a newer version now. auto = the app was just opened: only when the last look is old, and never an error."""
+    s = request.app.state.settings
+    if paths.installed() and (not auto or (s.check_updates and update.due(s.data_dir, update.OPEN_EVERY_S))):
+        try:
+            with httpx.Client() as c:
+                update.check(s.data_dir, version(), c)
+        except update.UpdateError as e:
+            if not auto:
+                raise HTTPException(502, f"{e}.")
+    elif not auto:
+        raise HTTPException(409, "This copy is not updated from here")
+    return {"update": update.found(s.data_dir, version()), "checked": update.checked(s.data_dir)}
+
+
 @router.get("/assistant")
 def assistant(p: auth.Principal = Depends(auth.require_session)) -> dict:
     """How an AI app on this PC starts the MCP server. Only for the installed copy, where it can't start a print."""
@@ -77,4 +94,5 @@ def config(request: Request, p: auth.Principal = Depends(auth.require_session)) 
     s = request.app.state.settings
     return {"max_nozzle_c": s.max_nozzle_c, "max_bed_c": s.max_bed_c, "max_jog_mm": MAX_JOG_MM,
             "power": bool(getattr(request.app.state, "ha", None)), "version": version(),
-            "update": update.found(s.data_dir, version())}
+            "update": update.found(s.data_dir, version()),
+            "checked": update.checked(s.data_dir), "can_update": paths.installed()}

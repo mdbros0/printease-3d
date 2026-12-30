@@ -16,7 +16,23 @@ describe("UpdateCard", () => {
     expect(await screen.findByRole("button", { name: "Updating…" })).toBeDisabled();
   });
 
-  it("shows nothing without an update", async () => {
+  it("checks on request: up to date, a reason when it fails, then the update", async () => {
+    const answers = [{ body: { update: null, checked: Date.now() / 1000 } }, { status: 502, body: { detail: "Could not reach GitHub." } },
+      { body: { update: { version: "0.2.0", error: "" }, checked: Date.now() / 1000 } }];
+    mockApi({ "GET /api/config": { body: { version: "0.1.8", update: null, checked: null, can_update: true } },
+      "POST /api/update/check": () => answers.shift()! });
+    render(<UpdateCard />);
+    const button = await screen.findByRole("button", { name: "Check for updates" });
+    expect(screen.getByRole("status")).toHaveTextContent("Not checked yet");
+    await userEvent.click(button);
+    expect(await screen.findByText("Up to date · just now")).toBeInTheDocument();
+    await userEvent.click(button);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not reach GitHub.");
+    await userEvent.click(button);
+    expect(await screen.findByRole("button", { name: "Update now" })).toBeInTheDocument();
+  });
+
+  it("shows nothing in a copy that cannot update", async () => {
     const calls = mockApi({ "GET /api/config": { body: { version: "0.1.5", update: null } } });
     const { container } = render(<UpdateCard />);
     await vi.waitFor(() => expect(calls).toHaveLength(1));

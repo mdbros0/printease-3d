@@ -1,4 +1,5 @@
 import { UpdateBanner } from "./components/UpdateBanner";
+import { UpdateReady } from "./components/UpdateReady";
 import { useCallback, useEffect, useState } from "react";
 import { api, ApiError } from "./api";
 import { MiniStatus, PullToRefresh } from "./components/feedback";
@@ -90,6 +91,7 @@ function Shell({ onUnauthorized }: { onUnauthorized: () => void }) {
   return (
     <div className={desktop ? "flex min-h-full" : "min-h-full"}>
       <UpdateBanner />
+      <UpdateReady hidden={tab === "me"} />
       {desktop && <Sidebar tab={tab} onChange={go} status={status} />}
       <main className={desktop ? "min-w-0 flex-1" : ""}>
         <div className={desktop ? "mx-auto max-w-[1440px] px-6 pt-4 pb-10"
