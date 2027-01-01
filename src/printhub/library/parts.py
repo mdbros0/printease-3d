@@ -3,7 +3,7 @@
 Frame: positions and transforms are in the G-code frame of the single-plate 3MF that `extract_plate`
 builds (bed 0-256): world position minus the plate's grid origin on the file's own bed (spec 5.2a:
 G-code xy = file xy - origin(file bed)). The extracted file itself holds positions that are further
-shifted by -SHIFT, because the CLI adds SHIFT back when it slices a file without `printable_area`.
+shifted by -SHIFT (the nozzle offset), because the CLI adds SHIFT back in the G-code.
 
 3MF transforms are row-vector order (`p' = p * R + t`, 12 numbers). `PartInfo.transform` is 4x4
 row-major in the same convention: the translation is the LAST ROW (`[R | 0; t | 1]`), so a vertex
@@ -33,7 +33,12 @@ from .threemf import (MMU_ATTR, MODIFIER_SUBTYPES, PROD_PATH, SUPPORT_SUBTYPES, 
 
 ASSUMED_BED = 200.0   # a file without printable_area is laid out on a 200 mm bed
 GAP = 1.2             # plate spacing = bed * GAP
-SHIFT = (28.0, 26.5)  # (256 - 200) / 2; y also carries the CC2 nozzle y offset (-1.5)
+SHIFT = (0.0, -1.5)    # the CC2's nozzle y offset
+# What an extracted file says about its bed: the CC2's own size and no-print corner. Without it the CLI takes the
+# file for a 200 mm bed and moves everything by 28 mm, but only after dropping (or refusing) the parts that start left of
+# or in front of that smaller bed; with another corner it recentres the plate.
+BED_SETTINGS = {"printable_area": ["0x0", "256x0", "256x256", "0x256"], "printable_height": "256",
+                "bed_exclude_area": ["246x0", "256x0", "256x20", "246x20"]}
 BUDGET = 150_000
 IDENT12 = [1.0, 0, 0, 0, 1.0, 0, 0, 0, 1.0, 0, 0, 0]
 
@@ -95,8 +100,8 @@ def plate_origin(zip_or_path, info: ModelInfo, plate: int) -> tuple[float, float
 
     Plate N sits on a grid of the file's own bed (project_settings `printable_area`, else 200 mm):
     `cols = ceil(sqrt(plates))`, `row, col = divmod(N-1, cols)`, origin `(col*bed*1.2, -row*bed*1.2)`.
-    The extracted 3MF additionally subtracts SHIFT (28, 26.5) because the CLI adds it back when it
-    slices a file with no printable_area: write item translations as G-code position - SHIFT there.
+    The extracted 3MF additionally subtracts SHIFT, which the CLI adds back in the G-code:
+    write item translations as G-code position - SHIFT there.
     STL and files without plates: (0, 0).
     """
     if isinstance(zip_or_path, zipfile.ZipFile):
@@ -402,6 +407,7 @@ class _Settings:
     extruder: dict[str, int] = field(default_factory=dict)
     parts: dict[str, dict[str, tuple[str, int]]] = field(default_factory=dict)   # obj -> id -> (subtype, extruder)
     plates: dict[int, list[tuple[str, int]]] = field(default_factory=dict)       # plate -> (object, instance)
+    part_names: dict[tuple[str, str], str] = field(default_factory=dict)         # (obj, id) -> name
     volumes: dict[str, list[tuple[int, int, int]]] = field(default_factory=dict)  # Prusa: obj -> (first tri, last tri, extruder)
 
 
@@ -453,6 +459,7 @@ def _read_settings(z: zipfile.ZipFile) -> _Settings:
         s.extruder[oid] = _intval(m.get("extruder"), 1) or 1
         s.parts[oid] = {p.get("id", ""): (p.get("subtype", "normal_part"), _intval(md(p).get("extruder")))
                         for p in ob.findall("part")}
+        s.part_names.update({(oid, p.get("id", "")): md(p).get("name", "") for p in ob.findall("part")})
     for pl in root.findall("plate"):
         m = md(pl)
         idx = _intval(m.get("plater_id"), len(s.plates) + 1)
@@ -571,6 +578,15 @@ class _Model:
         res = (v, t, c, used)
         self._flat[oid] = res
         return res
+
+    def mesh_faces(self, oid: str) -> list[tuple[str, int]]:
+        """(id inside the object, number of triangles) of each mesh `object_mesh` joins, in its order; "" is the object itself."""
+        ro = self.files[self.root].get(oid)
+        if ro is None or ro.mesh is not None:
+            return [("", len(ro.mesh.tris))] if ro else []
+        kinds = self.settings.parts.get(oid, {})
+        subs = [(cid, self._mesh_of(path, cid)) for path, cid, _ in ro.components if kinds.get(cid, ("normal_part", 0))[0] not in MODIFIER_SUBTYPES]
+        return [(cid, len(sub[1])) for cid, sub in subs if sub is not None]
 
     def name_of(self, oid: str) -> str:
         ro = self.files[self.root].get(oid)
@@ -710,9 +726,19 @@ class FlatModel:
 class MarkedPiece:
     """One mesh of a plate with support marks, for a part of its own: the file's own triangles, so the marks still fit them."""
     subtype: str         # normal_part, support_blocker or support_enforcer
-    mesh: bytes          # <mesh> XML with nothing but corners and paint_supports on the triangles
+    mesh: bytes          # <mesh> XML with nothing but corners, paint_supports and paint_seam on the triangles
     transform: list[float]   # 12 numbers, to the frame of `FlatModel.verts`
     part: str = ""      # the id of the plate's part (`PartInfo.id`) it belongs to
+    mesh_id: str = ""    # its id inside the object ("" when the object is the mesh)
+    name: str = ""
+    settings: dict = field(default_factory=dict)   # its own settings, by id (joined.py)
+
+    def without_support_paint(self) -> bytes:
+        return re.sub(rb'\spaint_supports="[^"]*"', b"", self.mesh)
+
+    def seams(self) -> list[str | None]:
+        """Each triangle's seam paint code or None."""
+        return [e.get("paint_seam") or None for e in ET.fromstring(self.mesh)[1]]
 
     def arrays(self) -> tuple[np.ndarray, np.ndarray, list[str | None]]:
         """(corners as in the file, triangles, each triangle's support paint code or None)."""
@@ -724,7 +750,7 @@ class MarkedPiece:
 
 _OBJECT_ID = re.compile(rb'\sid="([^"]*)"')
 _MESH = re.compile(rb"<vertices\b.*?</triangles>", re.S)
-_OTHER_ATTR = re.compile(rb'\s(?!v[123]=|paint_supports=)[\w.:-]+="[^"]*"')
+_OTHER_ATTR = re.compile(rb'\s(?!v[123]=|paint_supports=|paint_seam=)[\w.:-]+="[^"]*"')
 
 
 def _mesh_xml(z: zipfile.ZipFile, path: str) -> dict[str, bytes]:
@@ -735,13 +761,14 @@ def _mesh_xml(z: zipfile.ZipFile, path: str) -> dict[str, bytes]:
         if oid and m:
             verts, tris = m.group(0).split(b"</vertices>", 1)
             out[oid.group(1).decode()] = (b"<mesh>" + verts + b"</vertices>"
-                                          + _OTHER_ATTR.sub(b"", tris.replace(b"slic3rpe:custom_supports=", b"paint_supports=")) + b"</mesh>")
+                                          + _OTHER_ATTR.sub(b"", tris.replace(b"slic3rpe:custom_supports=", b"paint_supports=")
+                                                              .replace(b"slic3rpe:custom_seam=", b"paint_seam=")) + b"</mesh>")
     return out
 
 
-def marked_pieces(source: Path, info: ModelInfo, plate: int, offset: tuple[float, float, float]) -> list[MarkedPiece]:
+def marked_pieces(source: Path, info: ModelInfo, plate: int, offset: tuple[float, float, float], every: bool = False) -> list[MarkedPiece]:
     """The meshes of a plate that has support marks, blocker and enforcer parts included; [] for a plate without marks.
-    `offset` is `FlatModel.offset`. (Joining them into one mesh, as for other plates, would lose the marks.)"""
+    `every`: whether it has marks or not, and with its modifiers. `offset` is `FlatModel.offset`. (Joining them into one mesh, as for other plates, would lose the marks.)"""
     source = Path(source)
     if source.suffix.lower() != ".3mf":
         return []
@@ -763,10 +790,10 @@ def marked_pieces(source: Path, info: ModelInfo, plate: int, offset: tuple[float
             if path not in files:
                 files[path] = _mesh_xml(model.z, path)
             if oid in files[path] and len(o.mesh.tris):
-                out.append(MarkedPiece(subtype, files[path][oid], m, part))
+                out.append(MarkedPiece(subtype, files[path][oid], m, part, mesh_id, model.settings.part_names.get((part.split("#")[0], mesh_id), "")))
 
         seen: dict[str, int] = {}
-        part = ""
+        part = mesh_id = ""
         for oid, item in model.items:
             k = seen.get(oid, 0)
             seen[oid] = k + 1
@@ -779,13 +806,15 @@ def marked_pieces(source: Path, info: ModelInfo, plate: int, offset: tuple[float
             if ro is None:
                 continue
             if ro.mesh is not None:
+                mesh_id = ""
                 leaves(model.root, oid, place, "normal_part")
             for cpath, cid, ctr in ro.components:
                 subtype = model.settings.parts.get(oid, {}).get(cid, ("normal_part", 0))[0]
-                if subtype in SUPPORT_SUBTYPES or subtype not in MODIFIER_SUBTYPES:
+                mesh_id = cid
+                if subtype in SUPPORT_SUBTYPES or subtype not in MODIFIER_SUBTYPES or (every and subtype == "modifier_part"):
                     leaves(cpath or model.root, cid, _compose(ctr, place), subtype)
         marked = any(p.subtype in SUPPORT_SUBTYPES or b"paint_supports=" in p.mesh for p in out)
-        return out if marked else []
+        return out if marked or every else []
     finally:
         model.close()
 
@@ -819,11 +848,16 @@ def draw_3mf(source: Path, info_json: dict, dest: Path, plate: int = 1) -> bool:
     return True
 
 
-def flatten_model(source: Path, info: ModelInfo, name: str | None = None, plate: int | None = None) -> FlatModel:
-    """One plate (default the first) of a single-colour STL/3MF as one mesh (ValueError for a multicolour plate or one with nothing to print)."""
+def flatten_model(source: Path, info: ModelInfo, name: str | None = None, plate: int | None = None, only: str | None = None,
+                  cache: dict | None = None) -> FlatModel:
+    """One plate (default the first) of a single-colour STL/3MF as one mesh (ValueError for a multicolour plate or one with nothing to print).
+    `only`: just this part of the plate; `cache`: kept between calls for the same files, so each is read once."""
     source = Path(source)
     pl = info.plate(plate) if plate is not None else info.plates[0]
-    entries, _origin = _plate_entries(source, info, pl.index, None)
+    cache = {} if cache is None else cache
+    if (source, pl.index) not in cache:
+        cache[source, pl.index] = _plate_entries(source, info, pl.index, None)[0]
+    entries = [e for e in cache[source, pl.index] if only is None or e.info.id == only]
     if len({c for e in entries for c in e.info.colours}) > 1 or len(pl.colours) > 1:
         raise ValueError(MULTICOLOUR)
     verts, tris = _joined(entries)
@@ -843,10 +877,11 @@ def flatten_model(source: Path, info: ModelInfo, name: str | None = None, plate:
 
 
 def write_flat_file(source: Path, info: ModelInfo, dest: Path, name: str | None = None, budget: int = BUDGET,
-                    support_marks: bool = False) -> PartInfo:
-    """Display file (same layout as a plate's parts file) with the one part of `flatten_model`. `support_marks` tells the phone it has some."""
+                    support_marks: bool = False, extra: dict | None = None) -> PartInfo:
+    """Display file (same layout as a plate's parts file) with the one part of `flatten_model`. `support_marks` tells the phone it has some;
+    `extra` goes into its header as well."""
     flat = flatten_model(source, info, name)
-    _write_entries([flat.entry], (0.0, 0.0), Path(dest), budget, {"support_marks": True} if support_marks else None)
+    _write_entries([flat.entry], (0.0, 0.0), Path(dest), budget, {**({"support_marks": True} if support_marks else {}), **(extra or {})})
     return flat.entry.info
 
 

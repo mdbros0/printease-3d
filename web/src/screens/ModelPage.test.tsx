@@ -117,6 +117,16 @@ describe("ModelPage delete", () => {
     expect(calls.some((c) => c.method === "DELETE" && c.url === "/api/library/models/m1")).toBe(true);
   });
 
+  it("leaves room under Delete this model, so the Slice bar never covers it", async () => {
+    mockApi(routes());
+    render(<ModelPage modelId="m1" status={IDLE} onBack={() => {}} />);
+    const del = await screen.findByRole("button", { name: "Delete this model" });
+    await screen.findByRole("button", { name: "Slice" });
+    const room = screen.getAllByTestId("bar-room");
+    expect(room).toHaveLength(1);
+    expect(del.compareDocumentPosition(room[0]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it("shows why a delete was refused", async () => {
     mockApi({ ...routes(), "DELETE /api/library/models/m1": { status: 409, body: { detail: "this model is busy" } } });
     render(<ModelPage modelId="m1" status={IDLE} onBack={() => {}} />);
@@ -133,10 +143,23 @@ describe("ModelPage", () => {
     expect(await screen.findByRole("button", { name: /Plate 2/ })).toBeInTheDocument();
     expect(within(screen.getByRole("group", { name: "Plates" })).getAllByRole("button")).toHaveLength(4);
     expect(screen.getByText("Designer used 0.16 mm")).toBeInTheDocument();
-    expect(screen.getByText("Set on single parts or areas, not carried over: supports, brim")).toBeInTheDocument();
+    expect(screen.queryByText(/Not carried over/)).toBeNull();   // nothing was dropped
     expect(screen.getByTitle("Print time")).toHaveTextContent("1h 2m");
     expect(screen.getByTitle("Filament")).toHaveTextContent("12.5 g");
     expect(screen.getByTitle("Status")).toHaveTextContent("done");
+  });
+
+  it("names every designer setting that is really dropped, and only those", async () => {
+    mockApi({ ...routes(), "GET /api/library/models/m1/dropped": { body: { dropped: [
+      { where: "Whole model", names: ["Height ranges", "Outer wall speed"] }, { where: "Lid", names: ["Fuzzy skin"] }, { where: "Box", names: ["Fuzzy skin"] },
+      { where: "A", names: ["Print order"] }, { where: "B", names: ["Hole size compensation"] }, { where: "C", names: ["Bridge flow"] }] } } });
+    render(<ModelPage modelId="m1" status={IDLE} onBack={() => {}} />);
+    const list = await screen.findByRole("list", { name: "Not carried over" });
+    expect(list).toHaveTextContent("Whole model: Height ranges, Outer wall speed");
+    expect(list).toHaveTextContent("Lid, Box: Fuzzy skin");   // parts that lost the same share a line
+    expect(list).not.toHaveTextContent("Bridge flow");
+    await userEvent.click(screen.getByRole("button", { name: "Show all 5" }));
+    expect(list).toHaveTextContent("C: Bridge flow");
   });
 
   it("shows the designer's notes with their hints", async () => {

@@ -206,12 +206,33 @@ def test_assistant_command_only_in_the_installed_copy(env, monkeypatch):
     monkeypatch.setattr(status.sys, "executable", r"C:\App\python\PrintEase 3D.exe")
     r = c.get("/api/assistant").json()
     assert r["command"].endswith("python.exe") and r["args"] == ["-m", "orcaslicer_mcp"]
+    assert "name: cc2-printing" in r["skill"] and "# My setup" in r["skill"]   # both files, ready to paste
+
+
+def test_printer_info_and_raw_status_come_from_the_apps_own_connection(env):
+    app, link, c = env
+    link.raw = {"machine_status": {"status": 1}}
+    assert c.get("/api/printer/raw").json() == link.raw
+    app.state.http = type("H", (), {"system_info": lambda self: {"error_code": 0, "system_info": {"sn": "S1"}}})()
+    assert c.get("/api/printer/info").json()["system_info"] == {"sn": "S1"}
+    link.state = replace(link.state, online=False)
+    assert c.get("/api/printer/raw").status_code == 503 and c.get("/api/printer/info").status_code == 503
+    c.cookies.clear()
+    assert c.get("/api/printer/raw").status_code == 401 and c.get("/api/printer/info").status_code == 401
+
+
+def test_a_test_build_says_so_and_still_gets_updates(env, monkeypatch, tmp_path):
+    app, link, c = env
+    (tmp_path / "TEST_BUILD").write_text("Dec 30, 17:46\n", encoding="utf-8")
+    monkeypatch.setattr(status, "TEST_BUILD", tmp_path / "TEST_BUILD")
+    r = c.get("/api/config").json()
+    assert r["test_build"] == "Dec 30, 17:46" and r["version"] == status.version()   # the version itself stays comparable
 
 
 def test_config_exposes_caps_for_the_ui(env):
     app, link, c = env
     assert c.get("/api/config").json() == {"max_nozzle_c": 300, "max_bed_c": 110, "max_jog_mm": 50, "power": False, "version": status.version(), "update": None,
-                                             "checked": None, "can_update": False}
+                                             "checked": None, "can_update": False, "test_build": None}
     c.cookies.clear()
     assert c.get("/api/config").status_code == 401
 

@@ -13,10 +13,15 @@ from fastapi.encoders import jsonable_encoder
 from orcaslicer_mcp import paths
 
 from .. import auth, update
+from ..cc2.http import PrinterHttpError
 from ..cc2.state import PrinterState
 from ..db import recent_actions
 
 router = APIRouter(prefix="/api")
+
+TEST_BUILD = Path(__file__).parent.parent / "TEST_BUILD"   # put there by packaging/build.ps1 -Test: when it was built
+# in the package when installed, in the repository otherwise (pyproject.toml puts it there)
+SKILL_DIRS = [Path(__file__).parent.parent / "skill", Path(__file__).parents[3] / "skill" / "cc2-printing"]
 
 
 def state_json(s: PrinterState) -> dict:
@@ -27,6 +32,28 @@ def state_json(s: PrinterState) -> dict:
 def status(request: Request, p: auth.Principal = Depends(auth.require_session)) -> dict:
     # Answers while offline too ({"online": false}); the UI shows that instead of an error.
     return state_json(request.app.state.link.state)
+
+
+def _online(request: Request) -> None:
+    if not request.app.state.link.state.online:
+        raise HTTPException(503, "The printer is offline")
+
+
+@router.get("/printer/raw")
+def printer_raw(request: Request, p: auth.Principal = Depends(auth.require_session)) -> dict:
+    """The printer's own full status (sub-status, error codes, CANVAS), from the connection that is open anyway."""
+    _online(request)
+    return request.app.state.link.raw
+
+
+@router.get("/printer/info")
+def printer_info(request: Request, p: auth.Principal = Depends(auth.require_session)) -> dict:
+    """The printer's system info. Read-only."""
+    _online(request)
+    try:
+        return request.app.state.http.system_info()
+    except PrinterHttpError as e:
+        raise HTTPException(502, str(e)) from None
 
 
 @router.get("/actions")
@@ -78,12 +105,23 @@ def check_update(request: Request, auto: bool = False, p: auth.Principal = Depen
     return {"update": update.found(s.data_dir, version()), "checked": update.checked(s.data_dir)}
 
 
+def skill_text() -> str:
+    """The CC2 skill's two files as one text to paste into any AI; empty when this copy has none."""
+    for d in SKILL_DIRS:
+        if (d / "SKILL.md").is_file():
+            files = [(n, (d / n).read_text(encoding="utf-8").strip()) for n in ("SKILL.md", "my-setup.md") if (d / n).is_file()]
+            return ("Use these instructions when I ask about 3D printing. If you can save skills, save them as one called cc2-printing, "
+                    "with these files.\n\n" + "\n\n".join(f"===== {n} =====\n{t}" for n, t in files) + "\n")
+    return ""
+
+
 @router.get("/assistant")
 def assistant(p: auth.Principal = Depends(auth.require_session)) -> dict:
     """How an AI app on this PC starts the MCP server. Only for the installed copy, where it can't start a print."""
     if not paths.installed():
         return {"command": None, "args": []}
-    return {"command": str(Path(sys.executable).with_name("python.exe")), "args": ["-m", "orcaslicer_mcp"]}
+    return {"command": str(Path(sys.executable).with_name("python.exe")), "args": ["-m", "orcaslicer_mcp"],
+            "skill": skill_text()}
 
 
 @router.get("/config")
@@ -95,4 +133,5 @@ def config(request: Request, p: auth.Principal = Depends(auth.require_session)) 
     return {"max_nozzle_c": s.max_nozzle_c, "max_bed_c": s.max_bed_c, "max_jog_mm": MAX_JOG_MM,
             "power": bool(getattr(request.app.state, "ha", None)), "version": version(),
             "update": update.found(s.data_dir, version()),
-            "checked": update.checked(s.data_dir), "can_update": paths.installed()}
+            "checked": update.checked(s.data_dir), "can_update": paths.installed(),
+            "test_build": TEST_BUILD.read_text(encoding="utf-8").strip() if TEST_BUILD.is_file() else None}

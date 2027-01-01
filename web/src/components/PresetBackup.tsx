@@ -20,7 +20,7 @@ export function PresetBackup() {
       const data = { ...(await exportPresets() as object), local: readLocal() };
       const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 1)], { type: "application/json" }));
       const a = document.createElement("a");
-      a.href = url; a.download = "printhub-presets.json"; a.click();
+      a.href = url; a.download = "printease-backup.json"; a.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch (e) { setError((e as Error).message); }
   };

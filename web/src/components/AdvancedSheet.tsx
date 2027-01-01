@@ -3,13 +3,13 @@ import { ChevronDown, ChevronRight, Minus, Plus } from "lucide-react";
 import {
   createPreset, deletePreset, listPresets, renamePreset, type Preset, type SettingSpec, type SettingsSpec, type SettingValues,
 } from "../library";
-import { countOverrides, diffOverrides, effective, gridScrapes, groupSummary, stepValue } from "../settings";
+import { changesText, countOverrides, diffOverrides, effective, gridScrapes, groupSummary, PAINT_CHOICES, stepValue } from "../settings";
 import { Banner, Button, ICON_SM, Toggle, Sheet } from "./ui";
 
 const input = "h-11 min-w-0 flex-1 rounded-[12px] bg-raised px-3 text-sm text-fg";
 const round = "grid h-11 w-11 shrink-0 place-items-center rounded-full bg-raised text-fg disabled:opacity-35";
 
-function Control({ s, value, onChange }: { s: SettingSpec; value: unknown; onChange: (v: unknown) => void }) {
+export function Control({ s, value, onChange }: { s: SettingSpec; value: unknown; onChange: (v: unknown) => void }) {
   if (s.kind === "toggle") return <Toggle label={s.label} on={!!value} onChange={() => onChange(!value)} />;
   if (s.kind === "choice") {
     // buttons only where they fit beside the name on a phone
@@ -117,12 +117,16 @@ function Presets({ process, overrides, preset, onApply }: {
 }
 
 /** Every setting, grouped, over the chosen preset. `values` is the user's overrides; unset settings show the preset's value. */
-export function AdvancedSheet({ spec, values, preset, process, open, group, hidden = [], marks = false, onChange, onReset, onApplyPreset, onClose }: {
+export function AdvancedSheet({ spec, values, preset, process, open, group, hidden = [], marks = false, onlyBlocked = false, keeps = {}, onChange, onReset, onApplyPreset, onClose }: {
   spec: SettingsSpec; values: SettingValues; preset: SettingValues; process: string; open: boolean; group?: string;
   /** setting ids that would do nothing for this print */
   hidden?: string[];
-  /** the plate has painted supports in use, so "Painted only" makes sense */
+  /** the plate has painted supports in use, so supports only where painted makes sense */
   marks?: boolean;
+  /** the paint only says where NOT to support */
+  onlyBlocked?: boolean;
+  /** by setting id: how many parts have their own value and will not follow the plate's */
+  keeps?: Record<string, number>;
   onChange: (id: string, value: unknown) => void; onReset: () => void; onApplyPreset: (p: Preset) => void; onClose: () => void;
 }) {
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
@@ -135,16 +139,17 @@ export function AdvancedSheet({ spec, values, preset, process, open, group, hidd
     if (critical && id === "support_style" && v !== "trees") onChange("support_coverage", "auto");
     onChange(id, v);
   };
-  const offered = (s: SettingSpec): SettingSpec => s.id !== "support_coverage" || marks || eff.support_coverage === "painted" ? s
-    : { ...s, choices: s.choices.filter(([id]) => id !== "painted") };
+  const offered = (s: SettingSpec): SettingSpec => s.id !== "support_coverage" ? s
+    : marks ? { ...s, choices: s.choices.map(([id, label]) => [id, PAINT_CHOICES[id] ?? label]) }
+    : eff.support_coverage === "painted" ? s : { ...s, choices: s.choices.filter(([id]) => id !== "painted") };
   const n = countOverrides(values, preset);
   const toggle = (id: string) => setExpanded((s) => { const c = new Set(s); if (c.has(id)) c.delete(id); else c.add(id); return c; });
 
   return (
-    <Sheet side label="Advanced settings" title="Advanced settings" sub={`Overrides the ${process} preset`} onClose={onClose}
+    <Sheet side label="Advanced settings" title="Advanced settings" sub={`Based on the ${process} preset`} onClose={onClose}
       pinned={(
         <div className="flex items-center justify-between gap-3">
-          <p className="num text-xs font-medium text-muted">{`${n} ${n === 1 ? "override" : "overrides"}`}</p>
+          <p className="num text-xs font-medium text-muted">{changesText(n)}</p>
           <Button onClick={onReset} disabled={n === 0}>Reset</Button>
         </div>
       )}
@@ -174,6 +179,12 @@ export function AdvancedSheet({ spec, values, preset, process, open, group, hidd
                             {s.help && <span className="block text-xs text-muted">{s.help}</span>}</span>
                           <Control s={offered(s)} value={eff[s.id]} onChange={(v) => change(s.id, v)} />
                         </div>
+                        {keeps[s.id] > 0 && (
+                          <p className="mt-1 text-xs text-muted">{`${keeps[s.id]} ${keeps[s.id] === 1 ? "part keeps its" : "parts keep their"} own ${s.label.toLowerCase()}`}</p>
+                        )}
+                        {s.id === "support_coverage" && marks && onlyBlocked && (
+                          <p className="mt-1 text-xs text-warn">The designer only painted where supports must not go, so "Only where painted" gives you no supports.</p>
+                        )}
                         {s.id === "brim_type" && eff[s.id] === "auto_brim" && (
                           <p className="mt-1 text-xs text-warn">Auto may add no brim at all: OrcaSlicer decides per part. Pick Outer only to be sure.</p>
                         )}

@@ -23,7 +23,9 @@ from ..library.designer import designer_overrides
 from ..library.thumb import render_top_view
 from ..library.toolpath import write_toolpath
 from ..library.worker import NoSuchModel
-from ..library.presets import PlateSetups
+from ..library.joined import parts_on
+from ..library.part_settings import plate_part_settings
+from ..library.presets import PlateSetups, part_choice
 from ..library.settings_spec import normalize, preset_values
 from ..library.slicing import FALLBACK_COLOUR, SliceRequest
 from ..library.store import tool_grams
@@ -187,6 +189,13 @@ async def defaults(model_id: str, request: Request, plate: int = 1,
         theirs = await asyncio.to_thread(designer_overrides, source)
         out = await asyncio.to_thread(_defaults, m, plate, saved, theirs)
         out["designer_overrides"] = theirs
+        # single parts: what the designer set, and the user's (or suggested) settings on top of it
+        ids = {i.split("#")[0] for i in await asyncio.to_thread(parts_on, source, plate)} if source.suffix.lower() == ".3mf" else {"1"}
+        mine = lambda edits: {k: v for k, v in edits.items() if k in ids or k.startswith("+")}  # noqa: E731 - those of this plate
+        out["parts_own"] = await asyncio.to_thread(plate_part_settings, source, plate)
+        use, edits = part_choice((saved or {}).get("setup"), m.get("suggested"))
+        out["use_part_settings"], out["part_settings"] = use, mine(edits)
+        out["suggested_part_settings"] = mine((m.get("suggested") or {}).get("parts") or {})
         return out
     except OrcaError as e:
         raise HTTPException(503, str(e))

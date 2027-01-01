@@ -3,7 +3,7 @@ import { Printer } from "lucide-react";
 import { cleanName, duration } from "../format";
 import { visibleInterval } from "../visibleInterval";
 import type { PrinterState } from "../types";
-import { ICON } from "./ui";
+import { ICON, ICON_SM } from "./ui";
 
 /** Grey shimmering bars standing in for a list while it loads. */
 export function SkeletonList({ rows = 3, tall = false }: { rows?: number; tall?: boolean }) {
@@ -29,23 +29,38 @@ export function EmptyState({ icon, title, hint, action }: { icon: ReactNode; tit
   );
 }
 
+const SMALL_AFTER = 40;   // px scrolled before the bar shrinks
+
 /** A floating pill at the top of every screen except the printer's own while a print runs. */
 export function MiniStatus({ status, onOpen }: { status: PrinterState | null; onOpen: () => void }) {
+  const [small, setSmall] = useState(false);
+  useEffect(() => {
+    const look = () => setSmall(window.scrollY > SMALL_AFTER);
+    look();
+    window.addEventListener("scroll", look, { passive: true });
+    return () => window.removeEventListener("scroll", look);
+  }, []);
   if (!status || !status.online || (status.state !== "printing" && status.state !== "paused")) return null;
   const pct = Math.round(status.progress ?? 0);
   const paused = status.state === "paused";
+  const time = `${pct}%${status.remaining_s != null ? ` · ${duration(status.remaining_s)} left` : ""}`;
   return (
-    <button type="button" onClick={onOpen} aria-label="Open printer"
-      className="sticky top-2 z-20 mx-auto mb-2 mt-2 flex w-[calc(100%-2rem)] max-w-xl items-center gap-3 overflow-hidden rounded-full bg-[#1c1c1f]/95 px-4 py-2.5 text-left shadow-lg shadow-black/40 ring-1 ring-white/10 backdrop-blur">
-      <Printer {...ICON} className={paused ? "text-warn" : "text-accent"} aria-hidden="true" />
-      <span className="min-w-0 flex-1">
-        <span className="block truncate text-sm font-semibold">{[paused ? "Paused" : "Printing", cleanName(status.filename)].filter(Boolean).join(" · ")}</span>
-        <span className="num block text-xs text-muted">{pct}%{status.remaining_s != null ? ` · ${duration(status.remaining_s)} left` : ""}</span>
-      </span>
-      <span className="absolute inset-x-0 bottom-0 h-0.5 bg-white/10">
-        <span className={`block h-full ${paused ? "bg-warn" : "bg-accent"}`} style={{ width: `${pct}%` }} />
-      </span>
-    </button>
+    // always the same room, so the page does not jump while the bar shrinks
+    <div data-testid="mini-status" className="pointer-events-none sticky top-2 z-20 mx-4 my-2 h-14">
+      <button type="button" onClick={onOpen} aria-label="Open printer"
+        className={`pointer-events-auto relative mx-auto flex items-center overflow-hidden rounded-full bg-[#1c1c1f]/95 text-left shadow-lg shadow-black/40 ring-1 ring-white/10 backdrop-blur ${small ? "min-h-9 w-fit gap-2 px-4" : "h-14 w-full max-w-xl gap-3 px-4"}`}>
+        <Printer {...(small ? ICON_SM : ICON)} className={paused ? "text-warn" : "text-accent"} aria-hidden="true" />
+        {small
+          ? <span className="num text-xs font-semibold">{paused ? `Paused · ${time}` : time}</span>
+          : <span className="min-w-0 flex-1">
+            <span className="block truncate text-sm font-semibold">{[paused ? "Paused" : "Printing", cleanName(status.filename)].filter(Boolean).join(" · ")}</span>
+            <span className="num block text-xs text-muted">{time}</span>
+          </span>}
+        <span className="absolute inset-x-0 bottom-0 h-0.5 bg-white/10">
+          <span className={`block h-full ${paused ? "bg-warn" : "bg-accent"}`} style={{ width: `${pct}%` }} />
+        </span>
+      </button>
+    </div>
   );
 }
 

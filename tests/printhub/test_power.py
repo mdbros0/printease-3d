@@ -69,6 +69,9 @@ def test_only_the_app_may_switch_power_and_a_lost_broker_says_so(ha):
     app.state.ha.power = lambda on: False
     r = c.post("/api/power", json={"on": True})
     assert r.status_code == 503 and "Home Assistant" in r.json()["detail"]
+    app.state.ha.refused = True
+    r = c.post("/api/power", json={"on": True})
+    assert r.status_code == 503 and "refused" in r.json()["detail"]
     assert c.post("/api/power", json={}).status_code == 422
     c.cookies.clear()
     r = c.post("/api/power", json={"on": True}, headers={"Authorization": f"Bearer {app.state.mcp_key}"})

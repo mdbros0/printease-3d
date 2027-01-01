@@ -7,7 +7,7 @@ vi.mock("./plateScene", () => {
   const rec = (name: string) => (...a: unknown[]) => { h.calls.push([name, ...a]); };
   class PlateScene {
     constructor(_c: unknown, _p: unknown, _f: unknown, public colours: unknown) { h.instances++; }
-    setEdits = rec("setEdits"); setSelected = rec("setSelected"); setFlags = rec("setFlags"); setGhosts = rec("setGhosts"); setMarks = rec("setMarks"); resize = rec("resize"); dispose = rec("dispose");
+    setEdits = rec("setEdits"); setSelected = rec("setSelected"); setFlags = rec("setFlags"); setGhosts = rec("setGhosts"); setTinted = rec("setTinted"); setMarks = rec("setMarks"); resize = rec("resize"); dispose = rec("dispose");
   }
   return { PlateScene };
 });
@@ -45,5 +45,14 @@ describe("PlateView", () => {
     expect(screen.queryByText("No support here")).toBeNull();
     expect(last()).toBeNull();
     expect(h.instances).toBe(1);
+  });
+
+  it("tints the parts with settings of their own and says what the colour means", async () => {
+    const { rerender } = render(<PlateView parts={file.parts} meshes={file} edits={{}} tinted={["1#0"]} />);
+    await waitFor(() => expect(h.calls.filter((c) => c[0] === "setTinted").at(-1)?.[1]).toEqual(["1#0"]));
+    expect(screen.getByText("Own settings")).toBeInTheDocument();
+    rerender(<PlateView parts={file.parts} meshes={file} edits={{}} tinted={[]} />);
+    expect(screen.queryByText("Own settings")).toBeNull();
+    expect(h.calls.filter((c) => c[0] === "setTinted").at(-1)?.[1]).toEqual([]);
   });
 });

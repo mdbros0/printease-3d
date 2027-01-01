@@ -45,9 +45,16 @@ export interface PartInfo {
 export interface Setup {
   process?: string; overrides?: SettingValues; slots?: Record<string, number>; colour_mode?: "multi" | "single";
   single_slot?: number | null; parts?: PartEdit[] | null; bed_level?: boolean; plate_type?: "textured" | "smooth"; orient?: boolean; profiles?: Record<string, string>;
-  use_designer?: boolean; keep_support_marks?: boolean;
+  use_designer?: boolean; keep_support_marks?: boolean; use_part_settings?: boolean; part_settings?: PartEdits;
 }
 export interface SavedSetup { setup: Setup; updated: string }
+
+/** What the designer set on one part (an object of the plate) and on areas inside it. */
+export interface PartOwn { values: SettingValues; areas: { name: string; kind: "mesh" | "modifier"; values: SettingValues }[] }
+/** The user's settings per part id (`+<model>` for an added model); null: same as the plate. */
+export type PartEdits = Record<string, SettingValues>;
+/** Part settings as a slice, a saved setup and Arrange send them. */
+export interface PartSettingsChoice { use_part_settings?: boolean; part_settings?: PartEdits }
 
 export interface Preset { id: number; name: string; process: string; overrides: SettingValues; created: string }
 
@@ -56,9 +63,11 @@ export interface Defaults {
   suggested_newer: boolean; designer: Record<string, string>;
   /** the 3MF designer's own choices, as overrides (empty for STL files) */
   designer_overrides?: SettingValues;
+  /** settings of single parts: the designer's, the plate's choice, and Claude's suggestion */
+  parts_own?: Record<string, PartOwn>; use_part_settings?: boolean; part_settings?: PartEdits; suggested_part_settings?: PartEdits;
 }
 
-export interface SliceRequest {
+export interface SliceRequest extends PartSettingsChoice {
   plate?: number; process?: string; overrides?: SettingValues; slots?: Record<string, number>;
   arrange?: boolean; parts?: PartEdit[] | null; bed_level?: boolean; plate_type?: "textured" | "smooth"; orient?: boolean; profiles?: Record<string, string>;
   keep_support_marks?: boolean;
@@ -123,8 +132,11 @@ export const partsUrl = (modelId: string, plate: number) => `${plateUrl(modelId,
 export const marksUrl = (modelId: string, plate: number) => `${plateUrl(modelId, plate)}/marks`;
 /** The marks of a model added to a plate as one part. */
 export const flatMarksUrl = (modelId: string) => `/api/library/models/${encodeURIComponent(modelId)}/flat/marks`;
-export const arrangeParts = (modelId: string, plate: number, parts: PartEdit[]) =>
-  api<{ parts: PartEdit[]; unplaced?: string[] }>(`${plateUrl(modelId, plate)}/arrange`, { method: "POST", json: { parts } });
+export const arrangeParts = (modelId: string, plate: number, parts: PartEdit[], choice: PartSettingsChoice = {}) =>
+  api<{ parts: PartEdit[]; unplaced?: string[] }>(`${plateUrl(modelId, plate)}/arrange`, { method: "POST", json: { parts, ...choice } });
+/** Every setting in the designer's file that is not used, by part or "Whole model". */
+export interface Dropped { where: string; names: string[] }
+export const getDropped = (modelId: string) => api<{ dropped?: Dropped[] }>(`/api/library/models/${enc(modelId)}/dropped`);
 
 export interface FilamentProfile { name: string; material: string; nozzle: number | null; bed: number | null; bed_smooth?: number | null; own: boolean; mine?: boolean }
 export interface FilamentList { profiles: FilamentProfile[]; auto: Record<string, string> }

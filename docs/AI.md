@@ -53,14 +53,14 @@ PrintEase 3D has to be running for the library and the printer.
 | `slicer_info` | Shows where OrcaSlicer was found |
 | `library_add_model` | Puts a model in your library |
 | `library_list_models` | Lists your library |
-| `library_set_suggested_settings` | Suggests settings that the app offers you for a model |
+| `library_set_suggested_settings` | Suggests settings that the app offers you for a model, also for single parts |
 | `send_slice_to_printer` | Sends a slice to the printer, with its picture and layer view |
 | `upload_to_printer` | Sends any G-code file to the printer |
 | `printer_status` | What the printer is doing now |
 | `printer_files` | The files on the printer |
 | `save_filament_calibration` | Saves flow, pressure advance, maximum flow or temperature to your copy of a filament |
 | `start_print` | Always refuses in the installed app. You start prints yourself |
-| `printer_info` | For developers. Needs the printer's address set by hand |
+| `printer_info` | Model, firmware and serial number of the printer |
 
 ## Add the CC2 skill
 
@@ -68,6 +68,8 @@ The tools tell an AI *what it can do*. The skill tells it *how to do it well on 
 check on a model, starting settings for strong parts, figures and keychains, what colours really cost, and what to try when
 a print fails. It is two text files you can read first: [SKILL.md](../skill/cc2-printing/SKILL.md) and
 [my-setup.md](../skill/cc2-printing/my-setup.md).
+
+The quickest way, in any AI: *Me > Settings > Connect your AI > Copy the CC2 skill*, and paste it into a chat.
 
 ### Claude Code
 

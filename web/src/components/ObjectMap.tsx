@@ -1,3 +1,4 @@
+import { partName } from "../partName";
 import { useEffect, useState } from "react";
 import { api } from "../api";
 import { Banner, Button } from "./ui";
@@ -52,7 +53,7 @@ export function ObjectMapView({ data }: { data: ObjectMapData }) {
       </svg>
       {chosen ? (
         <div className="rounded-[12px] bg-raised p-3 text-sm" data-testid="obj-detail">
-          <p className="font-semibold">{chosen.id}. {chosen.name}{chosen.copy ? ` · copy ${chosen.copy} of ${chosen.copies}` : ""}</p>
+          <p className="font-semibold">{chosen.id}. {partName(chosen.name)}{chosen.copy ? ` · copy ${chosen.copy} of ${chosen.copies}` : ""}</p>
           <p className="num text-xs text-muted">
             {chosen.center && <>Centre X {round(chosen.center[0])}, Y {round(chosen.center[1])} mm</>}
             {size && <> · {round(size.w)} × {round(size.d)} mm</>}

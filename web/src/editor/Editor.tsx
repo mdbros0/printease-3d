@@ -1,9 +1,10 @@
 import { useBackClose } from "../backClose";
 import { useMemo, useRef, useState, type ReactNode } from "react";
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Eye, EyeOff, LayoutGrid, X } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ChevronRight, Eye, EyeOff, LayoutGrid, SlidersHorizontal, X } from "lucide-react";
 import { Button, ICON, ICON_SM, Toggle } from "../components/ui";
-import { copyGroups } from "./copies";
+import { copyGroups, objectOf } from "./copies";
 import { meshOf, type Marks, type PartInfo, type PartsFile } from "./parts";
+import type { SettingsControl } from "./PartsSheet";
 import { PlateView, type PartEdit } from "./PlateView";
 import { BED, compose, decompose, faceDown, fitScale, offBed, recentre, worldBounds, type Box, type Pose } from "./transform";
 
@@ -33,9 +34,11 @@ function NumField({ label, value, onCommit, unit }: { label: string; value: numb
 }
 
 /** Fullscreen 3D editor for one plate's parts (spec 5.2). Edits are controlled by the parent; positions are G-code-frame mm. */
-export function Editor({ file, edits, onChange, partId, onClose, onArrange, arranging, filamentColours = {}, marks }: {
+export function Editor({ file, edits, onChange, partId, onClose, onArrange, arranging, filamentColours = {}, marks, settings }: {
   file: PartsFile; edits: Edits; onChange: (next: Edits) => void; partId: string; onClose: () => void;
   onArrange: () => void; arranging?: boolean; filamentColours?: Record<number, string>; marks?: Marks | null;
+  /** Settings of single parts: tapping the picked part again opens them. */
+  settings?: SettingsControl;
 }) {
   useBackClose(onClose);
   const [sel, setSel] = useState(file.parts.some((p) => p.id === partId) ? partId : file.parts[0]?.id);
@@ -158,6 +161,8 @@ export function Editor({ file, edits, onChange, partId, onClose, onArrange, arra
     Face: <p className="py-2 text-sm text-muted">Tap the face that should touch the bed</p>,
   };
 
+  const own = settings ? settings.summary(objectOf(part.id)) : "";
+  const tinted = settings ? file.parts.filter((p) => settings.summary(objectOf(p.id))).map((p) => p.id) : [];
   const skipped = file.parts.filter((p) => !edits[p.id].include).length;
   const w = size(bounds);
   return (
@@ -172,10 +177,11 @@ export function Editor({ file, edits, onChange, partId, onClose, onArrange, arra
 
       <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-[calc(16px+env(safe-area-inset-bottom))]">
         <div className="mx-auto max-w-xl space-y-3 pt-3">
-          <PlateView parts={file.parts} meshes={file} filamentColours={filamentColours} edits={edits} selected={part.id} flags={flags} ghosts={ghosts} marks={marks}
+          <PlateView parts={file.parts} meshes={file} filamentColours={filamentColours} edits={edits} selected={part.id} flags={flags} tinted={tinted} ghosts={ghosts} marks={marks}
             onDrag={(id, dx, dy) => shift(dx, dy, id)}
             onPick={(id, normal) => {
               if (tab === "Face" && id === part.id && normal) set(id, faceDown(normal, edits[id].transform, meshes.get(id)!));
+              else if (id === part.id && settings && tab !== "Face") settings.onOpen([objectOf(id)]);
               else setSel(id);
             }} />
           {Object.entries(flags).map(([id, f]) => (
@@ -196,6 +202,17 @@ export function Editor({ file, edits, onChange, partId, onClose, onArrange, arra
             <button type="button" aria-label="Auto-arrange" onClick={onArrange} disabled={arranging}
               className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-raised disabled:opacity-40"><LayoutGrid {...ICON} /></button>
           </div>
+          {settings && (
+            <button type="button" aria-label={`${labels.get(part.id)} settings`} onClick={() => settings.onOpen([objectOf(part.id)])}
+              className="flex min-h-11 w-full items-center gap-3 rounded-[12px] bg-raised px-3 py-1.5 text-left">
+              <SlidersHorizontal {...ICON_SM} className="shrink-0 text-muted" />
+              <span className="min-w-0 flex-1">
+                <span className="block text-sm font-semibold">Part settings</span>
+                <span className={`num block text-xs [overflow-wrap:anywhere] ${own ? "text-accent" : "text-muted"}`}>{own || "Same as plate"}</span>
+              </span>
+              <ChevronRight {...ICON_SM} className="shrink-0 text-faint" />
+            </button>
+          )}
           <div className="flex items-center gap-2">
             <div role="tablist" aria-label="Edit" className="flex min-w-0 flex-1 rounded-[12px] bg-raised p-1">
               {TABS.map((t) => (

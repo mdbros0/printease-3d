@@ -1,22 +1,27 @@
 import { UpdateBanner } from "./components/UpdateBanner";
 import { UpdateReady } from "./components/UpdateReady";
-import { useCallback, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useState } from "react";
 import { api, ApiError } from "./api";
 import { MiniStatus, PullToRefresh } from "./components/feedback";
 import { MiniCamera } from "./components/MiniCamera";
 import { Sidebar } from "./components/Sidebar";
 import { TABS, TabBar, type Tab } from "./components/TabBar";
-import { Library } from "./screens/Library";
+import { lazyScreen } from "./lazyScreen";
 import { Login } from "./screens/Login";
-import { Me } from "./screens/Me";
 import { Printer } from "./screens/Printer";
-import { Setup, SetupElsewhere } from "./screens/Setup";
 import type { Caps } from "./types";
 import { uploadModel } from "./library";
 import { takeShared } from "./shareInbox";
 import { ToastProvider, useToast } from "./toast";
 import { useDesktop } from "./useDesktop";
 import { useStatus } from "./useStatus";
+
+const loadLibrary = () => import("./screens/Library").then((m) => m.Library);
+const loadMe = () => import("./screens/Me").then((m) => m.Me);
+const Library = lazyScreen(loadLibrary);
+const Me = lazyScreen(loadMe);
+const Setup = lazyScreen(() => import("./screens/Setup").then((m) => m.Setup));
+const SetupElsewhere = lazyScreen(() => import("./screens/Setup").then((m) => m.SetupElsewhere));
 
 type Auth = "checking" | "in" | "out" | "setup" | "elsewhere";
 
@@ -40,8 +45,8 @@ export default function App() {
   useEffect(check, [check]);
 
   if (auth === "checking") return null;
-  if (auth === "elsewhere") return <SetupElsewhere />;
-  if (auth === "setup") return <Setup onDone={() => { location.hash = "phone"; setAuth("in"); }} />;
+  if (auth === "elsewhere") return <Suspense fallback={null}><SetupElsewhere /></Suspense>;
+  if (auth === "setup") return <Suspense fallback={null}><Setup onDone={() => { location.hash = "phone"; setAuth("in"); }} /></Suspense>;
   if (auth === "out") return <Login onLoggedIn={() => setAuth("in")} />;
   return <ToastProvider><Shell onUnauthorized={check} /></ToastProvider>;
 }
@@ -77,13 +82,18 @@ function Shell({ onUnauthorized }: { onUnauthorized: () => void }) {
     }, () => {});
   }, [toast]);
 
+  useEffect(() => {          // the other tabs are fetched once this one is up, so opening them doesn't wait
+    const t = setTimeout(() => { void Promise.all([loadLibrary(), loadMe()]).catch(() => {}); }, 1500);
+    return () => clearTimeout(t);
+  }, []);
+
   const desktop = useDesktop();
   const screens = (
-    <>
+    <Suspense fallback={<div className="min-h-[60vh]" />}>
       {tab === "printer" && <Printer status={status} reconnecting={reconnecting} caps={caps} onOpenFiles={() => go("library")} />}
       {tab === "library" && <Library status={status} />}
       {tab === "me" && <Me onLoggedOut={onUnauthorized} />}
-    </>
+    </Suspense>
   );
 
   // One tree for both widths (only classes and the nav change), so crossing 1100 px never

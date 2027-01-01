@@ -1,11 +1,6 @@
-import type { SettingSpec, SettingsSpec, SettingValues } from "../library";
+import type { SettingsSpec, SettingValues } from "../library";
+import { showValue as show } from "../partSettings";
 import { Toggle } from "./ui";
-
-function show(s: SettingSpec, v: unknown): string {
-  if (typeof v === "boolean") return v ? "On" : "Off";
-  if (s.kind === "choice") return s.choices.find(([id]) => id === v)?.[1] ?? String(v);
-  return `${v}${s.unit ? (s.unit === "%" || s.unit === "°" ? "" : " ") + s.unit : ""}`;
-}
 
 /** The 3MF designer's settings: a switch, and exactly what it changes compared with the chosen preset. */
 export function DesignerSettings({ spec, preset, designer, mine, on, onToggle }: {

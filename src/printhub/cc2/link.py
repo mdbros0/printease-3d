@@ -165,6 +165,11 @@ class PrinterLink:
     def state(self) -> PrinterState:
         return self._state
 
+    @property
+    def raw(self) -> dict:
+        """The printer's full status as last merged: what `state` is read from."""
+        return self._tracker.raw
+
     def heard_age(self) -> float:
         """Seconds since the last message from the printer. PONGs arrive every 10 s on a healthy link,
         so a quiet printer is still fresh; a dead link is not."""

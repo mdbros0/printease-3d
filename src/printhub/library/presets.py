@@ -5,9 +5,11 @@ from __future__ import annotations
 import json
 
 from printhub.db import now_iso
+from printhub.library.part_settings import read_choice
 from printhub.library.settings_spec import normalize
 
-SETUP_KEYS = {"process", "overrides", "slots", "colour_mode", "single_slot", "parts", "bed_level", "plate_type", "orient", "profiles", "use_designer", "keep_support_marks"}
+SETUP_KEYS = {"process", "overrides", "slots", "colour_mode", "single_slot", "parts", "bed_level", "plate_type", "orient", "profiles", "use_designer", "keep_support_marks",
+              "use_part_settings", "part_settings"}
 
 
 class DuplicateName(ValueError):
@@ -110,6 +112,11 @@ def validate_setup(setup) -> dict:
         if not isinstance(setup["keep_support_marks"], bool):
             raise ValueError("keep_support_marks must be true or false")
         out["keep_support_marks"] = setup["keep_support_marks"]
+    use, part_settings = read_choice(setup)
+    if "use_part_settings" in setup:
+        out["use_part_settings"] = use
+    if "part_settings" in setup:
+        out["part_settings"] = part_settings
     if "use_designer" in setup:
         if not isinstance(setup["use_designer"], bool):
             raise ValueError("use_designer must be true or false")
@@ -124,6 +131,14 @@ def validate_setup(setup) -> dict:
             raise ValueError("profiles must map slot numbers to filament profile names")
         out["profiles"] = pr
     return out
+
+
+def part_choice(setup: dict | None, suggested: dict | None) -> tuple[bool, dict[str, dict]]:
+    """(use the settings of single parts, the user's edits of them) for a plate: its saved setup, else the model's suggestion."""
+    setup = setup or {}
+    if setup.get("process") or setup.get("overrides") or "part_settings" in setup or "use_part_settings" in setup:
+        return read_choice(setup)
+    return True, (suggested or {}).get("parts") or {}
 
 
 class PlateSetups:

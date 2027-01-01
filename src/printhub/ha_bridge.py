@@ -3,13 +3,14 @@
 Hard rules: this module only PUBLISHES to a separate broker (Home Assistant's Mosquitto). It never
 subscribes, so nothing in Home Assistant can control the printer through it, never touches the printer
 link, and never fetches anything from the printer. `power` asks Home Assistant to switch the printer's plug. A broker problem is logged and swallowed; it can't stall PrintEase 3D.
-Off unless `ha_mqtt_host` is set in printhub.toml. The password comes from env HA_MQTT_PASSWORD.
+Off unless `ha_mqtt_host` is set in printhub.toml. The password comes from HA_MQTT_PASSWORD (`_password`).
 """
 
 from __future__ import annotations
 
 import json
 import logging
+import os
 import time
 from typing import Any, Callable
 
@@ -52,6 +53,25 @@ SENSORS = [
 ]
 
 
+REFUSED = (0x86, 0x87)  # MQTT: bad user name or password, not authorized
+
+
+def _saved_env(name: str) -> str:
+    """The user's own Windows setting as saved (setx), or ""."""
+    try:
+        import winreg
+
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment") as k:
+            return str(winreg.QueryValueEx(k, name)[0])
+    except (ImportError, OSError):
+        return ""
+
+
+def _password() -> str:
+    """From the environment, else as saved in Windows: a program started by an update can miss the user's settings."""
+    return os.environ.get("HA_MQTT_PASSWORD", "") or _saved_env("HA_MQTT_PASSWORD")
+
+
 def _client(host: str, port: int, user: str, password: str) -> Any:
     import paho.mqtt.client as mqtt
 
@@ -76,9 +96,19 @@ class HABridge:
         self._last: tuple | None = None
         self._busy: bool | None = None  # kept while offline: a print that lost contact still counts as busy
         self._next: dict[str, str] | None = None  # the scheduled print, once known
+        self.refused = False  # the broker did not accept the user name or password
         client.on_connect = self._on_connect  # republish everything on every (re)connect
 
     def _on_connect(self, *args) -> None:
+        """Called for every answer from the broker, also a refusal: (client, userdata, flags, reason_code, properties)."""
+        code = args[3] if len(args) > 3 else 0
+        if getattr(code, "is_failure", False):
+            refused = getattr(code, "value", None) in REFUSED
+            if refused and not self.refused:  # once: it tries again every two minutes
+                log.warning("Home Assistant's broker refused the user name or password (ha_mqtt_user, HA_MQTT_PASSWORD)")
+            self.refused = refused
+            return
+        self.refused = False
         self._discovered = False
         self._slots = 0
         self._sent.clear()
@@ -93,12 +123,10 @@ class HABridge:
 
     @classmethod
     def from_settings(cls, s) -> "HABridge | None":
-        import os
-
         if not getattr(s, "ha_mqtt_host", ""):
             return None
         try:
-            return cls(_client(str(s.ha_mqtt_host), int(s.ha_mqtt_port), str(s.ha_mqtt_user), os.environ.get("HA_MQTT_PASSWORD", "")))
+            return cls(_client(str(s.ha_mqtt_host), int(s.ha_mqtt_port), str(s.ha_mqtt_user), _password()))
         except Exception:  # noqa: BLE001 - a broken bridge must never stop PrintEase 3D starting
             log.warning("HA bridge disabled: could not start", exc_info=True)
             return None

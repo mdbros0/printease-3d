@@ -28,6 +28,9 @@ describe("parseParts", () => {
     const parts = [part("+", 0, 1, [0, 0, 0, 1, 1, 1])];
     expect(parseParts(build(parts, 1, { support_marks: true })).support_marks).toBe(true);
     expect(parseParts(build(parts, 1))).not.toHaveProperty("support_marks");
+    const own = { part_settings: { values: { wall_loops: 4 }, areas: [] }, settings_lost: ["Brim"] };
+    expect(parseParts(build(parts, 1, own))).toMatchObject(own);
+    expect(parseParts(build(parts, 1))).not.toHaveProperty("settings_lost");
   });
   it("rejects a truncated file", () => {
     expect(() => parseParts(build([part("1#0", 0, 2, [0, 0, 0, 1, 1, 1])], 2).slice(0, 60))).toThrow(/truncated/);

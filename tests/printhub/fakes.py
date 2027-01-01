@@ -23,6 +23,7 @@ class FakeLink:
 
     def __init__(self, state=IDLE, replies=None):
         self.state = state
+        self.raw: dict = {}
         self.replies = dict(replies or {})
         self.sent: list[tuple[int, dict]] = []
         self.fail: Exception | None = None

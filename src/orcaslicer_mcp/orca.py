@@ -435,6 +435,10 @@ def slice_multicolor(models: list[Path], filament_ids: list[int], vendor: str, m
     for i, (name, col) in enumerate(zip(filaments, colours), 1):
         fil = resolve_profile(root, vendor, "filament", name)
         apply_overrides(fil, filament_overrides, "filament")
+        # The CLI counts filaments by name: with one name for every slot it takes the plate for single-colour
+        # and drops the prime tower without a word (OrcaSlicer.cpp, disable_wipe_tower_after_mapping).
+        if (nth := filaments[:i].count(name)) > 1:
+            fil["name"] = f"{fil['name']} #{nth}"
         fil["filament_colour"] = ["#" + col.strip().lstrip("#")[:6].upper()]
         f = outdir / f"filament{i}.json"
         f.write_text(json.dumps(fil, indent=1), encoding="utf-8")
@@ -462,12 +466,30 @@ def slice_multicolor(models: list[Path], filament_ids: list[int], vendor: str, m
         err.outside_plate = _outside_plate(outdir, res)
         raise err
     text = gcodes[0].read_text(encoding="utf-8", errors="replace")
-    _check_applied(gcodes[0], {**(overrides or {}),
+    # OrcaSlicer itself switches the tower off for one colour or by-object printing: that is no typo
+    _check_applied(gcodes[0], {**{k: v for k, v in (overrides or {}).items() if k != "enable_prime_tower"},
                                "flush_volumes_matrix": ",".join(matrix)})
     swaps = tool_selects(text)
     return {"gcode": str(gcodes[0]), **gcode_stats(gcodes[0]), "tool_changes": swaps,
+            "prime_tower": ";TYPE:Prime tower" in text, "prime_tower_g": prime_tower_grams(text),
             "flush_volumes_mm3": flush_volumes, "filament_ids": filament_ids,
             "argv": " ".join(argv[1:])}
+
+
+def prime_tower_grams(gcode: str) -> float:
+    """Filament in the prime tower itself (relative extrusion, as this printer's profiles have it). Purging out of the
+    back happens with or without a tower and is not in here."""
+    per_mm = [re.search(rf"^; {k} = (.+)$", gcode, re.M) for k in (r"filament used \[mm\]", r"total filament used \[g\]")]
+    if ";TYPE:Prime tower" not in gcode or not all(per_mm):
+        return 0.0
+    mm = sum(float(x) for x in per_mm[0][1].split(","))
+    used, at = 0.0, 0
+    while (at := gcode.find(";TYPE:Prime tower", at)) >= 0:
+        end = gcode.find("\n;TYPE:", at)
+        end = len(gcode) if end < 0 else end
+        used += sum(float(e) for e in re.findall(r"^G[123] [^;\n]*?\bE(-?[\d.]+)", gcode[at:end], re.M))
+        at = end
+    return round(used * float(per_mm[1][1]) / mm, 2) if mm else 0.0
 
 
 def tool_selects(gcode: str) -> int:

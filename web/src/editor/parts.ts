@@ -1,9 +1,12 @@
+import { partName } from "../partName";
 /** Reader for the backend's plate parts file (src/printhub/library/parts.py, `write_parts_file`). */
-import type { PartInfo as BasePart } from "../library";
+import type { PartInfo as BasePart, PartOwn } from "../library";
 import { worldBounds } from "./transform";
 
 export interface PartInfo extends BasePart { offset: number; count: number }
-export interface PartsFile { origin: [number, number]; parts: PartInfo[]; positions: Float32Array; colours: Uint8Array; support_marks?: boolean }
+export interface PartsFile { origin: [number, number]; parts: PartInfo[]; positions: Float32Array; colours: Uint8Array; support_marks?: boolean;
+  /** a whole model as one part: the settings it brings along, and the names of those it cannot keep */
+  part_settings?: PartOwn; settings_lost?: string[] }
 
 /** `u32 jsonLen | json | pad to 4 | f32[9 * tris] | u8[tris]` (already gunzipped). */
 export function parseParts(buf: ArrayBuffer): PartsFile {
@@ -22,6 +25,8 @@ export function parseParts(buf: ArrayBuffer): PartsFile {
     positions: new Float32Array(buf, base, tris * 9),
     colours: new Uint8Array(buf, base + tris * 36, tris),
     ...(head.support_marks === true ? { support_marks: true } : {}),
+    ...(head.part_settings ? { part_settings: head.part_settings as PartOwn } : {}),
+    ...(head.settings_lost?.length ? { settings_lost: head.settings_lost as string[] } : {}),
   };
 }
 
@@ -60,6 +65,21 @@ export interface Marks { base?: PartsFile; added: Record<string, PartsFile> }
 export const isSupportHere = (state: number) => state === 1 || state === 3;
 /** An enforcer or blocker box around an area, not paint on the model. */
 export const isMarkBox = (state: number) => state >= 3;
+/** Do these marks ask for supports anywhere? A speck under 1 mm² is a slip of the brush, not a place to support. */
+export function asksForSupport(files: PartsFile[]): boolean {
+  let area = 0;
+  for (const { positions: p, colours } of files) {
+    for (let i = 0; i < colours.length; i++) {
+      if (!isSupportHere(colours[i])) continue;
+      if (isMarkBox(colours[i])) return true;
+      const k = i * 9;
+      const [ax, ay, az, bx, by, bz] = [p[k + 3] - p[k], p[k + 4] - p[k + 1], p[k + 5] - p[k + 2], p[k + 6] - p[k], p[k + 7] - p[k + 1], p[k + 8] - p[k + 2]];
+      area += Math.hypot(ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx) / 2;
+      if (area >= 1) return true;
+    }
+  }
+  return false;
+}
 export const loadMarks = loadParts;
 
 /** Where the marks of part `id` are: a copy has those of its object, an added model its own. */
@@ -89,7 +109,7 @@ export function editedFootprints(file: PartsFile, sent: { id: string; include: b
   return out;
 }
 
-/** STL files are stored as source.stl, so their one part arrives as "source": call it by the model's name. */
+/** STL files are stored as source.stl, so their one part arrives as "source": call it by the model's name. The others get a name to read. */
 export function namedParts(file: PartsFile, model: string): PartsFile {
-  return { ...file, parts: file.parts.map((p) => (p.name === "source" ? { ...p, name: model } : p)) };
+  return { ...file, parts: file.parts.map((p) => (({ ...p, name: p.name === "source" ? model : partName(p.name) }))) };
 }

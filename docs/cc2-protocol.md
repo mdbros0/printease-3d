@@ -186,4 +186,4 @@ not asked for again for 10 minutes.
 
 - **End of print:** `sub_status` 2075 -> **2077** (state still "printing", progress **99**) -> idle, sub 0, progress 0, all in the same
   second. It never reports 100 or "completed". The finished notification now keys off 2077.
-- **Bed levelling ON** (`printer_check: true`): auto-level 2901 started 2.5 min after start, 2902 done at +9.5 min. OFF is still untested.
+- **Bed levelling ON** (`printer_check: true`): auto-level 2901 started 2.5 min after start, 2902 done at +9.5 min. OFF works too (tried on a real print, Dec 2026): it prints on the saved bed mesh.

@@ -1,9 +1,10 @@
 <#
 Builds the Windows installer:  powershell -ExecutionPolicy Bypass -File packaging\build.ps1
 Needs uv, Node.js and Inno Setup 6. Result: dist\PrintEase-3D-Setup-<version>.exe
+-Test marks the build: Settings then says it is a test build, and the file is called PrintEase-3D-Test-<version>.exe.
 -PayloadOnly stops before Inno Setup and leaves the app folder in build\app.
 #>
-param([switch]$PayloadOnly, [string]$PythonVersion = "3.14", [string]$OutDir)
+param([switch]$PayloadOnly, [string]$PythonVersion = "3.14", [string]$OutDir, [switch]$Test)
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 $build = Join-Path $root "build"
@@ -60,6 +61,7 @@ try {
     Get-ChildItem $site -Directory -Recurse -Filter tests | Where-Object { $_.FullName -match "\\numpy\\" } | Remove-Item -Recurse -Force
     Copy-Item "$py\pythonw.exe" "$py\PrintEase 3D.exe"   # so Task Manager shows the app's name
     Copy-Item "$root\LICENSE" $app
+    if ($Test) { [IO.File]::WriteAllText("$site\printhub\TEST_BUILD", (Get-Date).ToString("MMM d, HH:mm", [Globalization.CultureInfo]::InvariantCulture)) }
 
     Invoke-Tool { & "$py\python.exe" -I -c "import printhub.desktop, printhub.app, orcaslicer_mcp.server, win32gui, win32job; from printhub.app import STATIC_DIR as s; assert (s/'index.html').is_file()" }
     Get-ChildItem $py -Directory -Recurse -Filter __pycache__ | Remove-Item -Recurse -Force
@@ -78,6 +80,7 @@ try {
 
     Invoke-Tool { & $iscc /Qp "/DVersion=$version" "/O$OutDir" "$PSScriptRoot\printease.iss" }
     $exe = Get-Item "$OutDir\PrintEase-3D-Setup-$version.exe"
+    if ($Test) { $exe = Move-Item $exe "$OutDir\PrintEase-3D-Test-$version.exe" -Force -PassThru }
     Write-Host "$($exe.FullName) ($([int]($exe.Length / 1MB)) MB)"
     Write-Host "sha256 $((Get-FileHash $exe).Hash.ToLower())"
 } finally { while ((Get-Location).Path -ne $root) { Pop-Location }; Pop-Location }

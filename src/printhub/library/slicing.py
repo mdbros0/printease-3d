@@ -11,6 +11,7 @@ from orcaslicer_mcp import orca
 from printhub import defaults
 from printhub.cc2.state import Slot
 from printhub.library.edits import validate_parts
+from printhub.library.part_settings import read_choice
 from printhub.library.settings_spec import normalize
 from printhub.library.threemf import ModelInfo, Plate
 
@@ -34,6 +35,8 @@ class SliceRequest:
     orient: bool = False  # OrcaSlicer's auto-orient (STL, or a one-plate 3MF that is re-arranged)
     profiles: dict[int, str] = field(default_factory=dict)  # tray_id -> filament profile chosen by hand
     keep_support_marks: bool = True  # the designer's painted supports, blockers and enforcers
+    use_part_settings: bool = True  # settings of single parts: the designer's, and the user's on top
+    part_settings: dict[str, dict] = field(default_factory=dict)  # the user's (part_settings.check_edits)
     added: dict = field(default_factory=dict, compare=False)  # model id -> edits.AddedModel; set by the worker, never in the JSON
 
     @classmethod
@@ -94,9 +97,10 @@ class SliceRequest:
             if not 0 <= tray <= 3 or not isinstance(v, str) or not v.strip():
                 raise ValueError("profiles must map slots 0-3 to filament profile names")
             profiles[tray] = v
+        use, part_settings = read_choice(d)
         return cls(plate=plate, process=process, overrides=overrides, slots=slots, arrange=arrange,
                    parts=parts, bed_level=bed_level, plate_type=plate_type, profiles=profiles, orient=orient,
-                   keep_support_marks=marks)
+                   keep_support_marks=marks, use_part_settings=use, part_settings=part_settings)
 
 
 @dataclass

@@ -89,7 +89,7 @@ async def export_presets(request: Request, p: auth.Principal = Depends(auth.requ
             "cost_settings": request.app.state.costs.settings(),
             "maintenance": request.app.state.maintenance.export(),
             "calibration_log": request.app.state.calibration.export()}
-    return JSONResponse(body, headers={"Content-Disposition": 'attachment; filename="printhub-presets.json"'})
+    return JSONResponse(body, headers={"Content-Disposition": 'attachment; filename="printease-backup.json"'})
 
 
 def _spool_history(db) -> list[dict]:

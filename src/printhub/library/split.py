@@ -1,14 +1,14 @@
 """Split into parts: every loose piece of a plate becomes its own part in a new one-plate 3MF, so one can be printed.
 
 A piece is a set of triangles joined by shared corners. An inside-out shell is a cavity and stays with the piece
-around it. Pieces already on the bed keep their places; if any stands higher (an assembled model), all are put on the
-bed and OrcaSlicer arranges them. The designer's painted supports stay on their faces. Pieces that don't fit one plate together are still split (untick some, then arrange).
+around it. Each piece keeps the settings of the part and mesh it came from. Pieces already on the bed keep their places; if any stands higher (an assembled model), all are put on the
+bed and OrcaSlicer arranges them. The designer's painted supports and seams stay on their faces. Pieces that don't fit one plate together are still split (untick some, then arrange).
 """
 from __future__ import annotations
 
 import subprocess
 import zipfile
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from xml.sax.saxutils import quoteattr
 
@@ -17,7 +17,9 @@ import numpy as np
 from orcaslicer_mcp import orca
 
 from .combine import _items, _key, _with_filaments
-from .parts import MarkedPiece, _apply, _Model, _plate_entries, marked_pieces
+from .joined import Joined, _mesh_values, join_settings, pieces_of
+from .part_settings import PartPlan, extras, label, write
+from .parts import MarkedPiece, _apply, _Model, _plate_entries
 from .slicing import MACHINE, VENDOR
 from .threemf import MODIFIER_SUBTYPES, ModelInfo
 
@@ -42,11 +44,12 @@ class _Piece:
     verts: np.ndarray
     tris: np.ndarray
     tool: int
-    codes: list[str | None] | None = None   # painted supports per triangle
+    codes: list[tuple[str | None, str | None]] | None = None   # painted supports and seam per triangle
     mirrored: bool = False   # `verts` have x negated, and the part's place mirrors them back
+    settings: dict = field(default_factory=dict)
 
 
-LOST_PAINT = "has painted supports that splitting would lose"
+LOST_PAINT = "has painted supports or seams that splitting would lose"
 WHOLE = {"4", "8"}   # codes of a face painted all over, the same from any corner
 
 
@@ -54,16 +57,17 @@ def _mirrors(m12: list[float]) -> bool:
     return np.linalg.det(np.array(m12[:9]).reshape(3, 3)) < 0
 
 
-def _painted_mesh(pieces: list[MarkedPiece], name: str) -> tuple[np.ndarray, np.ndarray, list[str | None], bool]:
+def _painted_mesh(pieces: list[MarkedPiece], name: str) -> tuple[np.ndarray, np.ndarray, list[tuple[str | None, str | None]], bool]:
     """One part's meshes joined on the plate: (verts, tris, codes, mirrored). A code for a partly painted face counts from the
     face's first corner, so corners are never reordered: a mirrored part gets its x negated instead."""
     mirrored = _mirrors(pieces[0].transform)
     verts, tris, codes, n = [], [], [], 0
     for p in pieces:
         v, t, c = p.arrays()
+        c = list(zip(c, p.seams()))
         v = _apply(p.transform, v)
         if _mirrors(p.transform) != mirrored:   # these must be turned round after all
-            if any(x and x not in WHOLE for x in c):
+            if any(x and x not in WHOLE for pair in c for x in pair):
                 raise SplitError(f"{name} {LOST_PAINT}")
             t = t[:, ::-1]
         verts.append(v)
@@ -136,13 +140,14 @@ def _write(pieces: list[_Piece], dst: Path) -> Path:
         lo, hi = p.verts.min(axis=0), p.verts.max(axis=0)
         c = np.array([(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, lo[2]])   # each part turns and moves about its own middle
         v = "".join(f'<vertex x="{x:.5f}" y="{y:.5f}" z="{z:.5f}"/>' for x, y, z in (p.verts - c).tolist())
-        codes = p.codes or [None] * len(p.tris)
-        t = "".join(f'<triangle v1="{a}" v2="{b}" v3="{d}"' + (f" paint_supports={quoteattr(k)}/>" if k else "/>")
-                    for (a, b, d), k in zip(p.tris.tolist(), codes))
+        codes = p.codes or [(None, None)] * len(p.tris)
+        t = "".join(f'<triangle v1="{a}" v2="{b}" v3="{d}"' + (f" paint_supports={quoteattr(k)}" if k else "") + (f" paint_seam={quoteattr(s)}/>" if s else "/>")
+                    for (a, b, d), (k, s) in zip(p.tris.tolist(), codes))
         sx, cx = (-1, -c[0]) if p.mirrored else (1, c[0])
         objs.append(f'<object id="{i}" name={quoteattr(p.name)} type="model"><mesh><vertices>{v}</vertices><triangles>{t}</triangles></mesh></object>')
         items.append(f'<item objectid="{i}" transform="{sx} 0 0 0 1 0 0 0 1 {cx:.5f} {c[1]:.5f} {c[2]:.5f}" printable="1"/>')
-        conf.append(f'<object id="{i}"><metadata key="name" value={quoteattr(p.name)}/><metadata key="extruder" value="{p.tool}"/></object>')
+        conf.append(f'<object id="{i}"><metadata key="name" value={quoteattr(p.name)}/><metadata key="extruder" value="{p.tool}"/>'
+                    + "".join(f'<metadata key="{k}" value={quoteattr(v)}/>' for k, v in write(p.settings).items()) + "</object>")
         inst.append(f'<model_instance><metadata key="object_id" value="{i}"/><metadata key="instance_id" value="0"/></model_instance>')
     with zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("[Content_Types].xml", f'{head}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
@@ -166,7 +171,35 @@ def _refuse_modifiers(source: Path, object_ids: set[str]) -> None:
         m.close()
 
 
-def split_plate(source: Path, info: ModelInfo, plate: int, name: str, process: str, work: Path) -> SplitResult:
+def _mesh_of_faces(source: Path, object_ids: set[str]) -> dict[str, tuple[list[str], np.ndarray]]:
+    """Per object: (its meshes' ids, the index into them of every triangle of the joined mesh)."""
+    m = _Model(source)
+    try:
+        out = {}
+        for oid in object_ids:
+            faces = m.mesh_faces(oid)
+            out[oid] = ([cid for cid, _n in faces], np.repeat(np.arange(len(faces)), [n for _cid, n in faces]))
+        return out
+    finally:
+        m.close()
+
+
+def _piece_settings(joined: Joined, oid: str, meshes: tuple[list[str], np.ndarray] | None, which: np.ndarray, name: str, lost: list | None) -> dict:
+    """The settings of a loose piece: its part's, and those of the mesh (or meshes, where they agree) it is made of."""
+    if not joined.meshes or meshes is None or len(meshes[1]) <= which.max():
+        return joined.values
+    ids, face = meshes
+    sets = [_mesh_values(joined, oid, ids[i]) for i in np.unique(face[which])]
+    same = {k: v for k, v in sets[0].items() if all(s.get(k) == v for s in sets)}
+    gone = [label(k) for k in dict.fromkeys(k for s in sets for k in s) if k not in same]
+    if gone and lost is not None:
+        lost.append({"where": name, "names": gone})
+    return {**joined.values, **same}
+
+
+def split_plate(source: Path, info: ModelInfo, plate: int, name: str, process: str, work: Path,
+                plan: PartPlan | None = None, lost: list | None = None) -> SplitResult:
+    """`plan`: what the plate's saved setup says about the settings of single parts; `lost` is told what a piece could not keep."""
     source = Path(source)
     work.mkdir(parents=True, exist_ok=True)
     entries, _origin = _plate_entries(source, info, plate, None)
@@ -177,8 +210,13 @@ def split_plate(source: Path, info: ModelInfo, plate: int, name: str, process: s
     if is_3mf:
         _refuse_modifiers(source, {e.info.object_id for e in entries})
     painted: dict[str, list[MarkedPiece]] = {}
-    for p in marked_pieces(source, info, plate, (0.0, 0.0, 0.0)):
-        painted.setdefault(p.part, []).append(p)
+    if is_3mf and (info.plate(plate).support_marks is not False or "seam" in extras(source)):
+        for p in pieces_of(source, info, plate):
+            painted.setdefault(p.part, []).append(p)
+    plan = plan or PartPlan()
+    objects = list(dict.fromkeys(e.info.object_id for e in entries))
+    own = {oid: join_settings(source, plate, plan, only=f"{oid}#0") for oid in objects}
+    faces_of = _mesh_of_faces(source, {oid for oid in objects if own[oid].meshes}) if is_3mf else {}
     union: list[tuple[str, str]] = []
     pieces: list[_Piece] = []
     for e in entries:
@@ -189,7 +227,7 @@ def split_plate(source: Path, info: ModelInfo, plate: int, name: str, process: s
         m12 = [m[i] for i in (0, 1, 2, 4, 5, 6, 8, 9, 10, 12, 13, 14)]
         v, t, _c = e.mesh
         codes, mirrored = None, False
-        if any(b"paint_supports=" in p.mesh for p in painted.get(e.info.id, [])):
+        if any(b"paint_supports=" in p.mesh or b"paint_seam=" in p.mesh for p in painted.get(e.info.id, [])):
             faces = len(t)
             v, t, codes, mirrored = _painted_mesh(painted[e.info.id], e.info.name)
             if len(t) != faces:
@@ -199,10 +237,11 @@ def split_plate(source: Path, info: ModelInfo, plate: int, name: str, process: s
             if _mirrors(m12):   # keep the faces pointing out
                 t = t[:, ::-1]
         loose = _loose(v, t)
-        label = name if len(entries) == 1 else e.info.name
+        part = name if len(entries) == 1 else e.info.name
         for i, (pv, pt, which) in enumerate(loose, 1):
-            pieces.append(_Piece(f"{label} {i}" if len(loose) > 1 else label, pv, pt, union.index(k) + 1,
-                                 [codes[j] for j in which] if codes else None, mirrored))
+            title = f"{part} {i}" if len(loose) > 1 else part
+            pieces.append(_Piece(title, pv, pt, union.index(k) + 1, [codes[j] for j in which] if codes else None, mirrored,
+                                 _piece_settings(own[e.info.object_id], e.info.object_id, faces_of.get(e.info.object_id), which, title, lost)))
     if len(pieces) > MAX_PIECES:
         raise SplitError(f"This model has {len(pieces)} loose pieces, too many to split (the limit is {MAX_PIECES})")
     if len(pieces) < 2:
@@ -222,4 +261,4 @@ def split_plate(source: Path, info: ModelInfo, plate: int, name: str, process: s
             model = out if arranged else model
         except (orca.OrcaError, subprocess.TimeoutExpired):
             arranged = False
-    return SplitResult(_with_filaments(model, work / "result.3mf", union, base=base), len(pieces), arranged)
+    return SplitResult(_with_filaments(model, work / "result.3mf", union, base=base, mark=True), len(pieces), arranged)

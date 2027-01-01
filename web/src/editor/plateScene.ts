@@ -4,7 +4,7 @@ import {
 } from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { isMarkBox, isSupportHere, marksOf, type Marks, type PartInfo, type PartsFile } from "./parts";
-import { MARK_COLOURS } from "./markColours";
+import { MARK_COLOURS, OWN_COLOUR, OWN_LIGHT } from "./markColours";
 import { onDark } from "../preview/palette";
 
 export const BED = 256;
@@ -27,6 +27,7 @@ export class PlateScene {
   private drag: { id: string; last: Vector3; moved: boolean } | null = null;
   private selected?: string;
   private flags: Record<string, "off" | "corner" | null> = {};
+  private tinted = new Set<string>();
   private ghosts = false;
   private edits: Record<string, PlateEdit> = {};
   private floor = new Plane(new Vector3(0, 0, 1), 0);
@@ -123,6 +124,8 @@ export class PlateScene {
   setSelected(id?: string) { this.selected = id; this.restyle(); }
   /** Parts outside the bed or in the no-print corner are drawn red. */
   setFlags(flags: Record<string, "off" | "corner" | null>) { this.flags = flags; this.restyle(); }
+  /** Parts with settings of their own get a violet tint. */
+  setTinted(ids: string[]) { this.tinted = new Set(ids); this.restyle(); }
   /** Show skipped parts as faint ghosts instead of hiding them. */
   setGhosts(on: boolean) { this.ghosts = on; this.restyle(); }
 
@@ -178,8 +181,9 @@ export class PlateScene {
       mesh.visible = include || this.ghosts;
       mat.transparent = !include;
       mat.opacity = include ? 1 : 0.18;
-      mat.emissive.set(this.flags[pid] ? "#ef4444" : pid === this.selected ? "#2563eb" : "#000000");
-      mat.emissiveIntensity = pid === this.selected && !this.flags[pid] ? 0.45 : 1;
+      mat.emissive.set(this.flags[pid] ? "#ef4444" : pid === this.selected ? "#2563eb" : this.tinted.has(pid) ? OWN_COLOUR : "#000000");
+      mat.color.set(this.tinted.has(pid) && pid !== this.selected && !this.flags[pid] ? OWN_LIGHT : "#ffffff");   // a glow alone does not show on white
+      mat.emissiveIntensity = this.flags[pid] ? 1 : pid === this.selected ? 0.45 : 0.35;
     }
     this.outline?.removeFromParent();
     this.outline?.geometry.dispose();

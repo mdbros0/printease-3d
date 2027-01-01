@@ -17,6 +17,8 @@ from pathlib import Path
 from orcaslicer_mcp import orca
 
 from . import edits
+from .joined import join_settings, parts_on
+from .part_settings import NOZZLE, NOZZLE_MARK, PartPlan
 from .parts import flatten_model, plate_origin, plate_parts, stl_to_3mf
 from .slicing import MACHINE, VENDOR
 from .strip import strip_3mf
@@ -139,7 +141,7 @@ def _empty_3mf(dst: Path) -> Path:
     return dst
 
 
-def _one_at_a_time(items, maps, work: Path, lim: Limits) -> Path:
+def _one_at_a_time(items, maps, work: Path, lim: Limits, plans: dict, lost: list | None) -> Path:
     pieces: list[Piece] = []
     flats = {}
     for k, (row, src, inf, n) in enumerate(items):
@@ -160,10 +162,10 @@ def _one_at_a_time(items, maps, work: Path, lim: Limits) -> Path:
     for p in ordered:
         row, src, inf, n = items[p.key]
         key = hashlib.sha1(f"{row['id']}:{n}".encode()).hexdigest()[:12]
-        added[key] = edits.AddedModel(src, inf, p.name, plate=n)
+        added[key] = edits.AddedModel(src, inf, p.name, plate=n, plan=plans.get((row["id"], n)) or PartPlan())
         tools[key] = p.tool
         ids.append(f"+{key}#0")
-    joined = edits.add_models(_empty_3mf(work / "empty.3mf"), work / "joined.3mf", added, ids, tools, keep_order=True)
+    joined = edits.add_models(_empty_3mf(work / "empty.3mf"), work / "joined.3mf", added, ids, tools, keep_order=True, lost=lost)
     # put each piece where `place` said (add_models stands them all at the bed centre); a project file's plate 1
     # is the bed itself, so file xy = G-code xy (the slice's extract applies the stripped-file shift)
     with zipfile.ZipFile(joined) as z:
@@ -222,10 +224,11 @@ def _settings_of(path: Path | None) -> dict:
         return {}
 
 
-def _with_filaments(src: Path, dst: Path, union: list[tuple[str, str]], base: Path | None = None) -> Path:
+def _with_filaments(src: Path, dst: Path, union: list[tuple[str, str]], base: Path | None = None, mark: bool = False) -> Path:
     """`src` with its project settings' filament list replaced by `union` (the rest kept). With `base` (the first
     3MF the plates came from), its project settings are used instead, so the designer's own choices (supports,
-    infill...) stay in the file and show as the designer's settings, as on the original model."""
+    infill...) stay in the file and show as the designer's settings, as on the original model. `mark`: the layer heights
+    of its parts are for our nozzle, whatever nozzle the base's designer used."""
     with zipfile.ZipFile(src) as zi, zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED) as zo:
         ps: dict = {}
         for info in zi.infolist():
@@ -239,6 +242,8 @@ def _with_filaments(src: Path, dst: Path, union: list[tuple[str, str]], base: Pa
         ps = _settings_of(base) or ps
         ps["filament_colour"] = [c for c, _ in union]
         ps["filament_type"] = [t for _, t in union]
+        if mark:
+            ps[NOZZLE_MARK] = f"{NOZZLE:g}"
         zo.writestr(SETTINGS, json.dumps(ps, indent=1), zipfile.ZIP_DEFLATED)
     return dst
 
@@ -261,17 +266,45 @@ def has_small_part(items: list[tuple[dict, Path, ModelInfo, int]]) -> bool:
     return False
 
 
+def _base_plan(source: Path, info: ModelInfo, plates: list[tuple[int, PartPlan]]) -> PartPlan:
+    """One plan for the plates taken from one file: each part follows the setup of its own plate."""
+    edits_, on, off = {}, set(), set()
+    for n, plan in plates:
+        objects = {"1"} if info.kind == "stl" else {p.split("#")[0] for p in parts_on(source, n)}
+        (on if plan.use else off).update(objects)
+        if plan.use:
+            for oid in objects & set(plan.edits):
+                edits_.setdefault(oid, plan.edits[oid])
+    return PartPlan(edits=edits_, skip=off - on)
+
+
+def _extra_models(row: dict, src: Path, inf: ModelInfo, n: int, plan: PartPlan) -> list[tuple[str, edits.AddedModel]]:
+    """Another model's plate as one piece, or as one piece per part when its parts have settings one piece can't hold."""
+    key = f"{row['id']}:{n}"
+    ids = [key]
+    models = [edits.AddedModel(src, inf, row["name"], plate=n, plan=plan)]
+    if src.suffix.lower() == ".3mf" and join_settings(src, n, plan).lost:
+        parts = plate_parts(src, inf, n)[0]
+        ids = [f"{key}:{p.id}" for p in parts]
+        models = [edits.AddedModel(src, inf, f"{row['name']} · {p.name}", plate=n, plan=plan, only=p.id) for p in parts]
+    return [(hashlib.sha1(i.encode()).hexdigest()[:12], m) for i, m in zip(ids, models)]
+
+
 def build_combined(items: list[tuple[dict, Path, ModelInfo, int]], process: str, work: Path,
-                   mode: str = "layers", limits: Limits | None = None, supports: bool = False) -> Path:
+                   mode: str = "layers", limits: Limits | None = None, supports: bool = False,
+                   plans: dict[tuple[str, int], PartPlan] | None = None, lost: list | None = None) -> Path:
     """items = (model row, source file, its info, plate) in the order ticked. Returns the arranged 3MF.
     mode "layers": OrcaSlicer arranges, printed layer by layer. mode "object": one rigid one-colour object per plate,
-    ordered and placed here for one-at-a-time printing (the slice needs print_sequence = by object)."""
+    ordered and placed here for one-at-a-time printing (the slice needs print_sequence = by object).
+    `plans`: (model id, plate) -> what its saved setup says about the settings of single parts (default: the designer's stay);
+    `lost` is told which of them could not come along: [{"where", "names"}]."""
+    plans = plans or {}
     if len(items) < 2 or len({(r["id"], n) for r, _s, _i, n in items}) < len(items):
         raise CombineError("Tick at least two different plates")
     work.mkdir(parents=True, exist_ok=True)
     union, maps = union_filaments([(i, n) for _r, _s, i, n in items])
     if mode == "object":
-        return _with_filaments(_one_at_a_time(items, maps, work, limits or machine_limits()), work / "result.3mf", union,
+        return _with_filaments(_one_at_a_time(items, maps, work, limits or machine_limits(), plans, lost), work / "result.3mf", union, mark=True,
                                base=next((src for _r, src, _i, _n in items if src.suffix.lower() == ".3mf"), None))
     # the base: the first 3MF model (its plates may be multicolour); an all-STL combination starts from the first STL
     base_id = next((r["id"] for r, s, _i, _n in items if s.suffix.lower() == ".3mf"), items[0][0]["id"])
@@ -283,7 +316,8 @@ def build_combined(items: list[tuple[dict, Path, ModelInfo, int]], process: str,
         emap.update(maps[k])
     if source.suffix.lower() == ".stl":
         source = stl_to_3mf(source, work / "base_stl.3mf")
-    stripped = strip_3mf(source, work / "stripped.3mf", emap)
+    plan = _base_plan(source, info, [(n, plans.get((r["id"], n)) or PartPlan()) for _k, (r, _s, _i, n) in base])
+    stripped = strip_3mf(source, work / "stripped.3mf", emap, plan=plan)
     model = edits.extract_plates(stripped, work / "plates.3mf",
                                  [(n, plate_origin(source, info, n) if source.suffix.lower() == ".3mf" and info.kind != "stl" else None)
                                   for _k, (_r, _s, _i, n) in base])
@@ -294,12 +328,12 @@ def build_combined(items: list[tuple[dict, Path, ModelInfo, int]], process: str,
         for k, (row, src, inf, n) in extras:
             if len(inf.plate(n).colours) > 1:
                 raise CombineError(f"{row['name']} plate {n} has several colours; only the first model's plates can be multicolour")
-            key = hashlib.sha1(f"{row['id']}:{n}".encode()).hexdigest()[:12]
-            added[key] = edits.AddedModel(src, inf, row["name"], plate=n)
-            tools[key] = next(iter(maps[k].values()))
-            ids.append(f"+{key}#0")
+            for key, am in _extra_models(row, src, inf, n, plans.get((row["id"], n)) or PartPlan()):
+                added[key] = am
+                tools[key] = next(iter(maps[k].values()))
+                ids.append(f"+{key}#0")
         try:
-            model = edits.add_models(model, work / "joined.3mf", added, ids, tools)
+            model = edits.add_models(model, work / "joined.3mf", added, ids, tools, lost=lost)
         except ValueError as e:
             raise CombineError(str(e)) from e
     model = _with_filaments(model, work / "combined.3mf", union)
@@ -313,5 +347,5 @@ def build_combined(items: list[tuple[dict, Path, ModelInfo, int]], process: str,
     got = _items(arranged)
     if got < want:
         raise CombineError(f"Doesn't fit on one plate: {want - got} of {want} parts were left off")
-    return _with_filaments(arranged, work / "result.3mf", union,
+    return _with_filaments(arranged, work / "result.3mf", union, mark=True,
                            base=next((src for _r, src, _i, _n in items if src.suffix.lower() == ".3mf"), None))

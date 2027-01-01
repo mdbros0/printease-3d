@@ -111,7 +111,7 @@ def test_export_import_round_trip(env):
     c.post("/api/settings/presets", json={"name": "Fast", "process": "P", "overrides": {"infill_pct": 10}})
     c.post("/api/library/filament-copies", json={"base": STOCK, "values": {"nozzle": 225}})
     f = c.get("/api/settings/export")
-    assert "attachment" in f.headers["content-disposition"]
+    assert f.headers["content-disposition"] == 'attachment; filename="printease-backup.json"'
     data = f.json()
     assert data["format"] == 3
     assert [x["name"] for x in data["process_presets"]] == ["Fast"]

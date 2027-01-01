@@ -105,7 +105,7 @@ describe("PrintSetup", () => {
     expect(screen.queryByRole("radio", { name: "Draft" })).toBeNull();   // no layer-height chips any more
     expect(screen.getByLabelText("Process")).toHaveValue(PROCESS);
     expect(screen.getByRole("switch", { name: "Supports" })).not.toBeChecked();
-    expect(screen.getByText("0 overrides · 0.20 mm · 3 walls · 15% infill")).toBeInTheDocument();
+    expect(screen.getByText("No changes · 0.20 mm · 3 walls · 15%")).toBeInTheDocument();
   });
 
   it("Everyday and Display pick the process, not a layer height; the request carries it", async () => {
@@ -191,11 +191,11 @@ describe("PrintSetup", () => {
     const sheet = screen.getByRole("dialog", { name: "Advanced settings" });
     await userEvent.click(within(sheet).getByRole("button", { name: /Strength/ }));
     await userEvent.click(within(sheet).getByLabelText("Increase Walls"));
-    expect(within(sheet).getByText("1 override")).toBeInTheDocument();
+    expect(within(sheet).getByText("1 change")).toBeInTheDocument();
     await userEvent.click(within(sheet).getByRole("button", { name: "Reset" }));
-    expect(within(sheet).getByText("0 overrides")).toBeInTheDocument();
+    expect(within(sheet).getByText("No changes")).toBeInTheDocument();
     await userEvent.click(within(sheet).getByRole("button", { name: "Done" }));
-    expect(screen.getByText(/^0 overrides · /)).toBeInTheDocument();
+    expect(screen.getByText(/^No changes · /)).toBeInTheDocument();
   });
 
   it("Save current posts name, process and overrides", async () => {
@@ -446,7 +446,7 @@ describe("PrintSetup", () => {
     await userEvent.click(screen.getByRole("button", { name: "Use them" }));
     await waitFor(() => expect(screen.queryByText("Claude suggested new settings")).toBeNull());
     expect(screen.getByLabelText("Process")).toHaveValue("0.12 Fine");
-    expect(screen.getByText(/^1 override · .*6 walls/)).toBeInTheDocument();
+    expect(screen.getByText(/^1 change · .*6 walls/)).toBeInTheDocument();
     const put = calls.find((c) => c.method === "PUT")!;
     expect(put.body).not.toHaveProperty("process");
     expect(put.body).not.toHaveProperty("overrides");
@@ -653,14 +653,31 @@ describe("the designer's painted supports", () => {
     await waitFor(() => expect(marks()).toBeChecked());
   });
 
+  const COVERAGE = { ...SPEC, settings: [...SPEC.settings, { id: "support_coverage", group: "support", label: "Support areas", kind: "choice", unit: "", min: null, max: null, step: null,
+    choices: [["auto", "Auto"], ["critical", "Critical only"], ["painted", "Painted only"]] }] };
+  // [what the marks say, the size of the marked face in mm, warned?]: a speck of "support here" is a slip of the brush
+  it.each([[2, 10, true], [1, 10, false], [1, 0.05, true], [3, 0.05, false]])("marks of kind %i, %f mm: warns that there would be no supports: %s", async (state, mm, warns) => {
+    const { loadMarks } = await import("../editor/parts");
+    vi.mocked(loadMarks).mockResolvedValueOnce({ ...h.file, colours: new Uint8Array([2, state]), positions: new Float32Array([0, 0, 0, 9, 0, 0, 0, 9, 0, 0, 0, 0, mm, 0, 0, 0, mm, 0]) } as never);
+    mockApi({ ...routes({}, { ...ON, overrides: { ...PRESET, support_coverage: "auto" }, preset_values: { ...PRESET, support_coverage: "auto" } }), "GET /api/settings/spec": { body: COVERAGE } });
+    await open(1, IDLE, () => {}, MARKED);
+    await waitFor(() => expect(screen.getByTestId("plate-view").dataset.marks).not.toBe("null"));
+    await userEvent.click(screen.getByRole("button", { name: "Supports settings" }));
+    const sheet = screen.getByRole("dialog", { name: "Advanced settings" });
+    expect(within(sheet).getByRole("combobox", { name: "Support areas" })).toHaveTextContent("Auto + painted");
+    expect(within(sheet).getByRole("option", { name: "Critical + painted" })).toBeInTheDocument();
+    expect(within(sheet).getByText(`Based on the ${PROCESS} preset`)).toBeInTheDocument();
+    expect(!!within(sheet).queryByText(/gives you no supports/)).toBe(warns);
+  });
+
   it("show Auto again when they are switched off under Painted only, as the slicer will do", async () => {
     mockApi(routes({}, { setup: { overrides: { supports: true, support_style: "trees", support_coverage: "painted" } } }));
     await open(1, IDLE, () => {}, MARKED);
-    expect(screen.getByText("On · Trees · painted only")).toBeInTheDocument();
+    expect(screen.getByText("On · Trees · only where painted")).toBeInTheDocument();
     await userEvent.click(marks()!);
     expect(screen.getByText("On · Trees")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Supports settings" }));
-    expect(screen.queryByText(/painted only/)).toBeNull();
+    expect(screen.queryByText(/only where painted/i)).toBeNull();
   });
 
   it("are drawn on the 3D plate while they are in use", async () => {

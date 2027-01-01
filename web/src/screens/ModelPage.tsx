@@ -7,10 +7,11 @@ import { PartsList } from "../components/PartsList";
 import { CircleCheck, Combine, CircleX, Clock, Hourglass, Loader, Trash2, Weight } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { BackLayer } from "../backClose";
-import { BackButton, Banner, Button, ICON_SM, Meta, SectionHeading } from "../components/ui";
+import { BarRoom, BackButton, Banner, Button, ICON_SM, Meta, SectionHeading } from "../components/ui";
 import { printTime, seenAt } from "../format";
 import { fileTools } from "../colourPlan";
-import type { Model, SliceRow } from "../library";
+import { getDropped, type Dropped, type Model, type SliceRow } from "../library";
+import { DroppedSettings } from "../components/DroppedSettings";
 import type { PrinterState } from "../types";
 import { useDesktop } from "../useDesktop";
 import { visibleInterval } from "../visibleInterval";
@@ -100,6 +101,15 @@ export function ModelPage({ together, onTogether, modelId, status, onBack, onDel
   const pick = (s: SliceRow) => setPicking((p) => (p ? (p.includes(s.id) ? p.filter((x) => x !== s.id) : [...p, s.id].slice(-2)) : p));
   const desktop = useDesktop();
 
+  const [dropped, setDropped] = useState<Dropped[]>([]);
+  const readable = !!model?.info && model.info.kind !== "stl";
+  useEffect(() => {   // apart from the page: a big file takes a second to look through
+    let live = true;
+    setDropped([]);
+    if (readable) getDropped(modelId).then((r) => live && setDropped(r.dropped ?? []), () => {});
+    return () => { live = false; };
+  }, [modelId, readable]);
+
   useEffect(() => {
     let live = true;
     setModel(null); setError(""); setOpened(null);
@@ -166,10 +176,6 @@ export function ModelPage({ together, onTogether, modelId, status, onBack, onDel
   const cur = info.plates.find((p) => p.index === plate) ?? info.plates[0];
   const latest = latestIds(model.slices);
   const tools = fileTools(info, cur);
-  const removed = [...new Set(Object.values(info.object_settings ?? {}).flat())];
-  // OrcaSlicer's keys in plain words; skin/skeleton density only matter for one rare infill pattern
-  const plainNames = (keys: string[]) => [...new Set(keys.filter((k) => !/^(skin|skeleton)_infill/.test(k))
-    .map((k) => ({ sparse_infill_density: "infill", wall_loops: "walls" }[k] ?? k.replace(/_/g, " "))))].join(", ");
   const layer = info.designer?.layer_height;
   const d = info.designer ?? {};
   const facts: [string, string][] = [];
@@ -219,7 +225,7 @@ export function ModelPage({ together, onTogether, modelId, status, onBack, onDel
           <DesignerNotes modelId={model.id} />
           {combining && <CombineSheet models={[model]} onClose={() => setCombining(false)}
             onDone={(id) => { setCombining(false); onOpenModel?.(id); }} />}
-          {(cur.objects.length > 0 || layer || removed.length > 0) && (
+          {(cur.objects.length > 0 || layer || dropped.length > 0) && (
             <div aria-label="From the designer" className="rounded-[16px] bg-raised p-3 text-xs">
               <SectionHeading className="mb-2">From the designer</SectionHeading>
               {cur.objects.length > 0 && <PartsList names={cur.objects} />}
@@ -229,12 +235,7 @@ export function ModelPage({ together, onTogether, modelId, status, onBack, onDel
                 </dl>
               )}
               {layer && <p className="text-muted">{`Designer used ${layer} mm`}</p>}
-              {removed.length > 0 && (
-                <>
-                  <p className="mt-1 text-muted">{`Set on single parts or areas, not carried over: ${plainNames(removed)}`}</p>
-                  <p className="mt-1 text-faint">The whole-model settings still apply (Print setup, Use designer's settings).</p>
-                </>
-              )}
+              <DroppedSettings rows={dropped} />
             </div>
           )}
           {warnings.map((w) => <Banner key={w} kind="warn">{w}</Banner>)}
@@ -297,6 +298,7 @@ export function ModelPage({ together, onTogether, modelId, status, onBack, onDel
       })()}
       <button onClick={() => setAskDelete({ slice: null })}
         className="mt-4 min-h-11 w-full rounded-[12px] bg-raised text-sm font-semibold text-danger">Delete this model</button>
+      <BarRoom />
       {askDelete && (
         <ConfirmSheet danger title={askDelete.slice ? "Delete this slice?" : `Delete ${model.name}?`}
           message={askDelete.slice

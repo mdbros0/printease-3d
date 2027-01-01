@@ -39,6 +39,12 @@ export function countOverrides(over: Values, preset: Values): number {
   return Object.keys(over).filter((k) => over[k] !== preset[k]).length;
 }
 
+/** "No changes", "1 change", "4 changes": how far the plate is from its preset. */
+export const changesText = (n: number) => (n === 0 ? "No changes" : n === 1 ? "1 change" : `${n} changes`);
+
+/** With the designer's paint in use, the support areas say what happens with it. */
+export const PAINT_CHOICES: Record<string, string> = { auto: "Auto + painted", critical: "Critical + painted", painted: "Only where painted" };
+
 /** The overrides worth sending or saving: only keys whose value differs from the preset's. */
 export function diffOverrides(over: Values, preset: Values): Values {
   return Object.fromEntries(Object.entries(over).filter(([k, v]) => v !== preset[k]));
@@ -95,7 +101,7 @@ export function groupSummary(group: string, v: Values): string {
       parts.push("On");
       if (v.support_coverage === "critical") parts.push("Trees", "critical only");
       else if (has(v.support_style)) parts.push(label(STYLE, v.support_style));
-      if (v.support_coverage === "painted") parts.push("painted only");
+      if (v.support_coverage === "painted") parts.push("only where painted");
       if (v.support_on_build_plate_only) parts.push("plate only");
       break;
     case "adhesion":

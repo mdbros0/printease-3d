@@ -18,8 +18,10 @@ from typing import Callable
 from orcaslicer_mcp import orca
 from printhub.cc2.state import Slot
 from printhub.library import edits
-from printhub.library.parts import SHIFT, plate_origin, plate_parts, stl_to_3mf, stl_size
-from printhub.library.settings_spec import support_tray, to_orca
+from printhub.library.parts import plate_origin, plate_parts, stl_to_3mf, stl_size
+from printhub.library.joined import flat_settings
+from printhub.library.part_settings import PartPlan, extras, plate_part_settings
+from printhub.library.settings_spec import preset_values, support_tray, to_orca
 from printhub.library.slicing import MACHINE, PLATE_TYPES, VENDOR, SliceRequest, ToolPlan, plan_tools
 from printhub.library.store import Library
 from printhub.library.strip import strip_3mf
@@ -30,6 +32,7 @@ _TOO_CLOSE = re.compile(r"([^\s:][^:]*?) and ([^\s:][^:]*?) are too close togeth
 log = logging.getLogger(__name__)
 
 CONFLICT = "gcode path conflicts"   # CLI text for parts that overlap after an edit: takes the arrange fallback
+TOWER = "prime tower requires"         # CLI text for parts a tower can't go with (mixed layer heights, rafts, support gaps)
 
 
 class NoSuchModel(ValueError):
@@ -91,6 +94,49 @@ def too_big(model: Path) -> str | None:
             f"In Print setup > Edit 3D, scale it to {percent}% or less, or lay it another way.")
 
 
+def _added_part_settings(added: dict) -> bool:
+    return any(plate_part_settings(a.source, a.plate or a.info.plates[0].index) for a in added.values())
+
+
+def part_plan(source: Path, req: SliceRequest) -> PartPlan:
+    """What the parts of this slice print with. Supports off for the plate, in the setup or its preset, is off for every part."""
+    on = req.overrides.get("supports")
+    if on is None and req.use_part_settings:
+        some = req.part_settings or plate_part_settings(source, req.plate) or _added_part_settings(req.added)
+        on = not some or bool(preset_values(req.process)["supports"])
+    return PartPlan(use=req.use_part_settings, edits=req.part_settings, supports=on is not False)
+
+
+def printed_parts(source: Path, info: ModelInfo, req: SliceRequest, plan: PartPlan, plate: dict) -> list[dict]:
+    """[{"name", "values", "areas"}]: the parts of this slice whose settings differ from the plate's (`plate`: its value per setting id)."""
+    if not plan.use:
+        return []
+    here = {p.id: p.name for p in plate_parts(source, info, req.plate)[0]}
+    listed = {p["id"]: p["include"] for p in req.parts or []}
+    ids = [i for i in here if listed.get(i, True)] + [i for i, inc in listed.items() if inc and i not in here]
+    names = {i.split("#")[0]: n for i, n in here.items()}
+    own = plate_part_settings(source, req.plate)
+    out = []
+    for oid in dict.fromkeys(i.split("#")[0] for i in ids):
+        theirs = own.get(oid)
+        if (a := req.added.get(oid[1:])) is not None:
+            names[oid] = a.name
+            theirs = flat_settings(a.source, a.plate or a.info.plates[0].index).get("part_settings")
+        theirs = theirs or {"values": {}, "areas": []}
+        mine = plan.values(oid, theirs["values"])
+        values = {k: v for k, v in mine.items() if v != plate.get(k)}
+        if {**plate, **mine}.get("brim_type") == "no_brim":
+            values.pop("brim_width", None)
+        around, edit, areas = {**plate, **mine}, plan.edits.get(oid, {}), []
+        for area in theirs["areas"]:   # an edit of the part goes into its meshes, not into its modifiers
+            diff = {k: v for k, v in area["values"].items() if v != around.get(k) and not (area["kind"] == "mesh" and k in edit)}
+            if diff:
+                areas.append({"name": area["name"], "values": diff})
+        if values or areas:
+            out.append({"name": names.get(oid) or oid, "values": values, "areas": areas})
+    return out
+
+
 def run_slice(source: Path, info: ModelInfo, req: SliceRequest, plan: ToolPlan, outdir: Path,
               report: Callable[[str, float | None], None] | None = None, timeout: int = 900,
               on_proc: Callable[[subprocess.Popen], None] | None = None,
@@ -101,9 +147,23 @@ def run_slice(source: Path, info: ModelInfo, req: SliceRequest, plan: ToolPlan, 
     report("preparing", None)
     outdir.mkdir(parents=True, exist_ok=True)
 
+    tower: str | None = None   # why a wanted prime tower was left out: "layer_heights" or "no_room"
+
     def _slice(models, ids, req, plan, outdir, timeout, arrange, orient=False):
+        nonlocal tower
         report("slicing", None)
-        return _run_orca(models, ids, req, plan, outdir, timeout, arrange, on_proc, on_line, orient)
+        try:
+            return _run_orca(models, ids, req, plan, outdir, timeout, arrange, on_proc, on_line, orient)
+        except orca.OrcaError as e:
+            wanted = len(plan.filaments) > 1 and req.overrides.get("enable_prime_tower") is not False
+            why = "layer_heights" if TOWER in str(e) else "no_room" if CONFLICT in str(e) else None
+            if not wanted or why is None or tower:
+                raise
+        # OrcaSlicer won't print this plate with a tower: slice it without one and say so
+        bare = dataclasses.replace(req, overrides={**req.overrides, "enable_prime_tower": False})
+        res = _run_orca(models, ids, bare, plan, outdir, timeout, arrange, on_proc, on_line, orient)
+        tower = why
+        return res
 
     if not req.keep_support_marks and req.overrides.get("support_coverage") == "painted":
         # "only where painted" without the paint would be no supports at all
@@ -113,16 +173,24 @@ def run_slice(source: Path, info: ModelInfo, req: SliceRequest, plan: ToolPlan, 
     footprints: list[list[float]] | None = None   # expected model footprint per checked part (G-code frame)
     names: list[str] = []
     edited = False
+    differ: list[dict] = []
     model: Path | None = None   # the one-plate file handed to OrcaSlicer (none for a plain STL)
     try:
-        if source.suffix.lower() == ".stl" and req.parts is not None:
-            # an edited STL: wrap it (in the editor's pose) in a one-object 3MF and take the 3MF path
+        whole_stl = source.suffix.lower() == ".stl" and req.parts is None   # not edited: OrcaSlicer places it
+        if source.suffix.lower() == ".stl" and (req.parts is not None or (req.use_part_settings and req.part_settings)):
+            # an STL that was edited or has part settings: wrap it (in the editor's pose) in a one-object 3MF and take the 3MF path
             source = stl_to_3mf(source, outdir / "stl_wrapped.3mf")
             info = read_3mf(source)
         if source.suffix.lower() == ".3mf":
             # Supports off means none at all, painted ones included
             marks = req.keep_support_marks and req.overrides.get("supports") is not False
-            stripped = strip_3mf(source, outdir / "stripped.3mf", plan.extruder_map, keep_support_marks=marks)
+            settings = part_plan(source, req)
+            try:
+                differ = printed_parts(source, info, req, settings, {**preset_values(req.process), **req.overrides})
+            except Exception:  # noqa: BLE001 - only told, never needed for the slice
+                log.exception("could not list the parts with settings of their own")
+            stripped = strip_3mf(source, outdir / "stripped.3mf", plan.extruder_map, keep_support_marks=marks,
+                                 plan=settings)
             try:
                 on_plate, _ = plate_parts(source, info, req.plate)
             except ThreeMFError:
@@ -130,7 +198,7 @@ def run_slice(source: Path, info: ModelInfo, req: SliceRequest, plan: ToolPlan, 
                     raise
                 log.warning("could not list the parts of plate %s; skipping the part checks", req.plate)
                 on_plate = []
-            # every 3MF: CLI plate N > 1 silently drops parts, and a stripped file is shifted by SHIFT;
+            # every 3MF: CLI plate N > 1 silently drops parts, and a stripped file does not say how big its bed is;
             # slice a single-plate extract as plate 1 so the G-code frame is the editor frame (spec 5.2a)
             model = edits.extract_plate(stripped, outdir / "plate.3mf", req.plate,
                                         plate_origin(source, info, req.plate))
@@ -141,7 +209,7 @@ def run_slice(source: Path, info: ModelInfo, req: SliceRequest, plan: ToolPlan, 
             else:
                 edited = True
                 foot = edits.apply_edits(model, outdir / "edited.3mf", info, req.plate, req.parts, req.added, plan.extruder_map,
-                                         keep_support_marks=marks)
+                                         keep_support_marks=marks, plan=settings)
                 model = outdir / "edited.3mf"
                 unlisted = [p for p in on_plate if p.id not in {q["id"] for q in req.parts}]
                 # footprints come back in request order (copies of a plate object included); unlisted parts are unchanged
@@ -157,10 +225,13 @@ def run_slice(source: Path, info: ModelInfo, req: SliceRequest, plan: ToolPlan, 
                     return by_obj.get(i.split("#")[0], i)
                 names = [name_of(i) for i in inc] + [p.name for p in unlisted]
                 footprints = foot + [[p.bbox[0], p.bbox[1], p.bbox[3], p.bbox[4]] for p in unlisted]
-            if req.arrange:
+            # drawn off the plate (often around 0, 0) and never laid out: slicing it where it is can only fail
+            off = req.parts is None and bool(on_plate) and all(
+                min(p.bbox[0], p.bbox[1]) < -3 or max(p.bbox[3], p.bbox[4]) > edits.BED + 3 for p in on_plate)
+            if req.arrange or whole_stl or (off and not too_big(model)):
                 # auto-orient only a single-plate file that is being re-arranged anyway; a designer's plates stay as laid out
                 res = _slice([model], [0], sreq, plan, outdir, timeout, True,
-                             orient=req.orient and len(info.plates) == 1)
+                             orient=(req.arrange or whole_stl) and req.orient and len(info.plates) == 1)
                 layout_changed = True
             else:
                 try:
@@ -216,6 +287,9 @@ def run_slice(source: Path, info: ModelInfo, req: SliceRequest, plan: ToolPlan, 
             "layers": res.get("layers"), "tool_changes": max(0, int(res.get("tool_changes", 0)) - 1),  # the first T<n> only selects the start tool
             "length_m": round(length_m, 2) if length_m is not None else None, "duration_s": duration_s,
             "preview_simplified": simplified,
+            **({"parts": differ} if differ else {}),
+            **({"prime_tower_g": res["prime_tower_g"]} if res.get("prime_tower_g") else {}),
+            "prime_tower": "on" if res.get("prime_tower") else tower or "off",
             "layout_changed": layout_changed}
 
 
@@ -367,6 +441,23 @@ class SliceWorker:
         mine |= {p.get("colour", 1) for p in req.parts if p["include"] and edits.added_model(p["id"])}
         return sorted(mine)
 
+    @staticmethod
+    def _part_edits(source: Path, info: ModelInfo, req: SliceRequest) -> dict[str, dict]:
+        """The settings the user gave to parts that print (ValueError for a part that is not on this plate)."""
+        if not req.use_part_settings or not req.part_settings:
+            return {}
+        try:
+            on_plate = [p.id for p in plate_parts(source, info, req.plate)[0]]
+        except ThreeMFError as e:
+            raise ValueError(str(e)) from e
+        listed = {p["id"]: p["include"] for p in req.parts or []}
+        known = {i.split("#")[0] for i in [*on_plate, *listed]}
+        prints = {i.split("#")[0] for i in on_plate if i not in listed} | {i.split("#")[0] for i, inc in listed.items() if inc}
+        for pid in req.part_settings:
+            if pid not in known:
+                raise ValueError(f"unknown part {pid}")
+        return {pid: v for pid, v in req.part_settings.items() if pid in prints}
+
     # ---- queue
     def submit(self, model_id: str, req: SliceRequest) -> dict:
         """Plan and queue a slice. ValueError (bad model, plate or slots) is the caller's 400."""
@@ -394,12 +485,23 @@ class SliceWorker:
                               support_tray(req.overrides), req.profiles)
         if self._queue is None or self._loop is None:
             raise ValueError("the slicer is not running")
+        source = self.library.source_path(model)
+        req.part_settings = self._part_edits(source, info, req)
+        own = bool(req.part_settings or plate_part_settings(source, req.plate) or _added_part_settings(req.added))
+        # what earlier versions got wrong: painted seams were lost, height ranges and painted fuzzy skin went along
+        outdated = any(extras(f) & {"seam", "fuzzy", "ranges"} for f in [source, *(a.source for a in req.added.values())])
         marks = self.library.has_support_marks(model_id, req.plate) or any(self.library.has_support_marks(m) for m in req.added)
         settings = {"plate": req.plate, "process": req.process, "overrides": req.overrides,
                     "slots": {str(k): v for k, v in req.slots.items()}, "arrange": req.arrange, "bed_level": req.bed_level, "plate_type": req.plate_type,
                     **({"orient": True} if req.orient else {}),   # only when on, so earlier identical slices still match
                     # only where there are marks: slices made before they were kept are not reused there, all others still are
                     **({"keep_support_marks": req.keep_support_marks} if marks else {}),
+                    # likewise only where parts have settings of their own (the user's edits count only while they are used)
+                    **({"use_part_settings": req.use_part_settings} if own else {}),
+                    **({"part_settings": req.part_settings} if req.part_settings else {}),
+                    **({"marks_v": 2} if outdated else {}),
+                    # with one filament name for every slot the prime tower used to be left out without a word
+                    **({"tower_v": 2} if len(plan.filaments) > 1 == len(set(plan.filaments)) and req.overrides.get("enable_prime_tower") is not False else {}),
                     **({"parts": req.parts} if req.parts is not None else {}),
                     "filaments": plan.filaments, "colours": plan.colours,
                     "merged": {str(k): v for k, v in plan.merged.items()}}

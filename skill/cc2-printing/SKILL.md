@@ -34,8 +34,8 @@ can't write to the file, give the user the text to paste.
 | Save a calibration result | `save_filament_calibration` |
 
 - The tools need a **file path on the user's PC**. They can't see a file attached to the chat: ask where it is saved.
-- `printer_info` and `printer_status(raw=true)` need extra set-up and normally fail in the installed app. Use plain
-  `printer_status`.
+- `printer_status(raw=true)` adds the printer's own full status (error codes, CANVAS); `printer_info` gives model and firmware.
+  Plain `printer_status` is enough for most questions.
 - "PrintEase 3D isn't running": ask the user to open it from the Start menu.
 - `send_slice_to_printer` beats `upload_to_printer`: the app then has the picture, the layer view and the object map.
 
@@ -74,6 +74,10 @@ profile is missing, use `0.20mm Standard @Elegoo CC2 0.4 nozzle`.
 `slice_model` and `slice_multicolor` take **OrcaSlicer's own setting names with text values**, like
 `{"wall_loops": "4", "sparse_infill_density": "25%"}`. `library_set_suggested_settings` uses **the app's names**, like
 `{"wall_loops": 4, "sparse_infill_density": 25, "supports": true, "support_style": "trees"}`. Don't mix them up.
+
+It can also set single parts: `parts={"Lid": {"wall_loops": 5, "brim_type": "outer_only"}}`, by part name or id. Allowed are walls,
+infill, top and bottom layers, layer height, brim, seam and supports; `null` means the same as the plate. Mixed layer heights on a
+multicolour plate add colour changes.
 
 ## Starting points by job
 

@@ -96,6 +96,15 @@ def status() -> dict:
             "bed_c": s.get("bed_c"), "filament_detected": bool(s.get("filament_detected"))}
 
 
+def raw_status() -> dict:
+    """The printer's own full status, as the app last heard it."""
+    return get("/api/printer/raw")
+
+
+def printer_info() -> dict:
+    return get("/api/printer/info", timeout=30.0)
+
+
 def list_files() -> list[dict]:
     return [{"filename": f["filename"], "size": f.get("size"), "print_time_s": f.get("print_time")}
             for f in get("/api/files")]

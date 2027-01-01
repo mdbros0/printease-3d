@@ -266,3 +266,59 @@ def test_a_state_change_right_after_a_feed_is_not_skipped():
     b.feed(state())
     assert not b.due() and not b.due(state(progress=3))
     assert b.due(PrinterState.offline()) and b.due(cool())
+
+
+def _code(value):
+    from types import SimpleNamespace
+
+    return SimpleNamespace(value=value, is_failure=value >= 0x80)
+
+
+def test_refused_login_is_remembered_logged_once_and_cleared(caplog):
+    f, b, _ = mk()
+    b.feed(state(progress=1))
+    n = len(f.pubs)
+    for _ in range(3):
+        b._on_connect(f, None, None, _code(0x87), None)
+    assert b.refused and len(f.pubs) == n  # nothing is sent over a refused connection
+    assert len([r for r in caplog.records if "refused" in r.getMessage()]) == 1
+    b._on_connect(f, None, None, _code(0), None)
+    assert not b.refused and len(f.pubs) > n
+
+
+def test_other_connect_failure_is_not_a_refused_login():
+    f, b, _ = mk()
+    b._on_connect(f, None, None, _code(0x88), None)  # server unavailable
+    assert not b.refused and f.pubs == []
+
+
+def test_password_from_environment_then_saved_setting(monkeypatch):
+    monkeypatch.setattr(ha_bridge, "_saved_env", lambda name: "saved")
+    monkeypatch.setenv("HA_MQTT_PASSWORD", "given")
+    assert ha_bridge._password() == "given"
+    monkeypatch.delenv("HA_MQTT_PASSWORD")
+    assert ha_bridge._password() == "saved"
+
+
+def test_saved_env_reads_the_users_windows_settings(monkeypatch):
+    import sys
+
+    import pytest
+
+    if sys.platform != "win32":
+        assert ha_bridge._saved_env("HA_MQTT_PASSWORD") == ""
+        return
+    assert ha_bridge._saved_env("PRINTEASE_NO_SUCH_SETTING") == ""
+    if not ha_bridge._saved_env("TEMP"):
+        pytest.skip("no saved TEMP for this user")
+
+
+def test_bridge_starts_with_the_saved_password(monkeypatch):
+    from types import SimpleNamespace
+
+    got = []
+    monkeypatch.delenv("HA_MQTT_PASSWORD", raising=False)
+    monkeypatch.setattr(ha_bridge, "_saved_env", lambda name: "saved")
+    monkeypatch.setattr(ha_bridge, "_client", lambda *a: got.append(a) or Fake())
+    HABridge.from_settings(SimpleNamespace(ha_mqtt_host="h", ha_mqtt_port=1883, ha_mqtt_user="u"))
+    assert got == [("h", 1883, "u", "saved")]

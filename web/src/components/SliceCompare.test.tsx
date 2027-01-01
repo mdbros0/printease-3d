@@ -1,5 +1,6 @@
 import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { mockApi } from "../testing";
 import { compareSlices, SliceCompare } from "./SliceCompare";
 import type { SliceRow } from "../library";
 
@@ -24,7 +25,24 @@ describe("compareSlices", () => {
   });
 });
 
+const SPEC = { groups: [], settings: [{ id: "wall_loops", group: "s", label: "Walls", kind: "stepper", unit: "", min: 1, max: 9, step: 1, choices: [] }] };
+afterEach(() => vi.unstubAllGlobals());
+
 describe("SliceCompare", () => {
+  it("tells apart two slices that differ only in the settings of a part, by its name", async () => {
+    mockApi({ "GET /api/settings/spec": { body: SPEC } });
+    const with4 = { ...A, stats: { ...A.stats, parts: [{ name: "Lid", values: { wall_loops: 4 }, areas: [] }] } };
+    const with6 = { ...B, settings: { ...A.settings, use_part_settings: true, tower_v: 2, part_settings: { "1": { wall_loops: 6 } } }, stats: { ...A.stats, parts: [{ name: "Lid", values: { wall_loops: 6 }, areas: [] }, { name: "Base", values: { wall_loops: 3 }, areas: [] }] } };
+    render(<SliceCompare a={with4} b={with6} onClose={() => {}} />);
+    const lid = (await screen.findByText("Lid")).closest("tr")!;
+    expect(lid).toHaveTextContent("Walls 4");
+    expect(lid).toHaveTextContent("Walls 6");
+    expect(screen.getByText("Base").closest("tr")).toHaveTextContent("Same as plate");
+    expect(screen.queryByText("Tower v")).toBeNull();
+    expect(screen.queryByText("Per-part settings")).toBeNull();   // the parts say it already
+    expect(screen.queryByText("Wall loops")).toBeNull();
+  });
+
   it("shows time, filament with the difference, and changed settings", () => {
     render(<SliceCompare a={A} b={B} onClose={() => {}} />);
     expect(screen.getByRole("dialog", { name: "Compare slices" })).toBeTruthy();

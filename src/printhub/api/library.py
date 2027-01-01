@@ -24,6 +24,9 @@ from ..library import filament_edit
 from ..library.estimates import seconds as _seconds
 from ..library.combine import CombineError, build_combined, has_small_part
 from ..library.designer_notes import read_notes
+from ..library.joined import find_parts, flat_settings, part_names
+from ..library.part_settings import PartPlan, check_edits, dropped_settings
+from ..library.presets import PlateSetups, part_choice
 from ..library.designer import designer_overrides
 from ..setup.app import is_local
 from .files import MAX_UPLOAD
@@ -41,6 +44,7 @@ BAD_TYPE = "only .3mf and .stl go in the library; .gcode goes to the printer"
 class Suggested(BaseModel):
     process: str | None = None
     overrides: dict | None = None
+    parts: dict[str, dict] | None = None   # settings of single parts, by name or id
     notes: str | None = None
 
 
@@ -219,6 +223,13 @@ async def get_model(model_id: str, request: Request, p: auth.Principal = Depends
             "rebuild": _rebuild(request, model_id)}
 
 
+@router.get("/models/{model_id}/dropped")
+async def model_dropped(model_id: str, request: Request, p: auth.Principal = Depends(auth.require_session)) -> dict:
+    """Every setting in the designer's file that PrintEase 3D does not use, by name: {"dropped": [{"where", "names"}]}."""
+    m = _get(request, model_id)
+    return {"dropped": await asyncio.to_thread(dropped_settings, request.app.state.library.source_path(m))}
+
+
 @router.get("/models/{model_id}/notes")
 async def model_notes(model_id: str, request: Request, p: auth.Principal = Depends(auth.require_session)) -> dict:
     """The designer's description from the 3MF (plain text) and hints picked out of it: glue, press-fit, no supports..."""
@@ -312,6 +323,20 @@ async def flat_marks(model_id: str, request: Request, p: auth.Principal = Depend
 
 class ArrangeBody(BaseModel):
     parts: list[dict]
+    use_part_settings: bool = True
+    part_settings: dict = {}
+
+
+def _part_plan(request: Request, model: dict, plate: int) -> PartPlan:
+    """What a plate's saved setup (or the model's suggestion) says about the settings of single parts."""
+    saved = PlateSetups(request.app.state.db).get(model["id"], plate) or {}
+    use, edits = part_choice(saved.get("setup"), model.get("suggested"))
+    return PartPlan(use=use, edits=edits)
+
+
+def _not_kept(lost: list[dict]) -> str:
+    """What a new model's parts could not keep, for its notes."""
+    return ". Not kept: " + ", ".join(f"{x['where']} ({', '.join(x['names'])})" for x in lost) if lost else ""
 
 
 @router.post("/models/{model_id}/plates/{n}/arrange")
@@ -340,7 +365,8 @@ async def arrange_plate(model_id: str, n: int, body: ArrangeBody, request: Reque
         for key, a in edits.resolve_added(lib, parts).items():
             path, a_info = shell.light(a.source, a.info)
             added[key] = edits.AddedModel(path, a_info, a.name)
-        return edits.arrange_plate(light, light_info, n, parts, added=added)
+        plan = PartPlan(use=body.use_part_settings, edits=check_edits(body.part_settings))
+        return edits.arrange_plate(light, light_info, n, parts, added=added, plan=plan)
 
     try:
         async with _ARRANGE:
@@ -376,9 +402,11 @@ async def split_model(model_id: str, n: int, body: SplitBody, request: Request,
     if not body.process.strip():
         raise HTTPException(400, "process must be a non-empty string")
     work = request.app.state.settings.data_dir / "tmp" / f"split-{uuid.uuid4().hex}"
+    lost: list[dict] = []
     try:
         async with _ARRANGE:
-            r = await asyncio.to_thread(split_plate, lib.source_path(m), info, n, m["name"], body.process, work)
+            r = await asyncio.to_thread(split_plate, lib.source_path(m), info, n, m["name"], body.process, work,
+                                        plan=_part_plan(request, m, n), lost=lost)
         model, _dup = await lib.add(r.path, f"{m['name']} – parts.3mf", "phone")
     except SplitError as e:
         raise HTTPException(422, str(e))
@@ -387,7 +415,7 @@ async def split_model(model_id: str, n: int, body: SplitBody, request: Request,
     note = f"Split from: {m['name']} plate {n}, {r.pieces} parts"
     if not r.arranged:
         note += ". They don't all fit on one plate: untick some in Manage, then Auto-arrange"
-    lib.set_suggested(model["id"], {"process": body.process}, note)
+    lib.set_suggested(model["id"], {"process": body.process}, note + _not_kept(lost))
     return {"model": lib.get(model["id"]), "pieces": r.pieces, "arranged": r.arranged}
 
 
@@ -427,7 +455,6 @@ def _sources(request: Request, items: list[dict]) -> list[dict]:
 
 def _uses_supports(request: Request, items) -> bool:
     """True when any ticked plate prints with supports: the designer's settings or the plate's saved setup."""
-    from ..library.presets import PlateSetups
     setups = PlateSetups(request.app.state.db)
     for m, src, _info, n in items:
         saved = ((setups.get(m["id"], n) or {}).get("setup") or {}).get("overrides") or {}
@@ -510,13 +537,16 @@ async def _combine(request: Request, keys: list[tuple[str, int]], process: str, 
     name = name or f"{items[0][0]['name']} – combined"
     jid = uuid.uuid4().hex
     work = request.app.state.settings.data_dir / "tmp" / f"combine-{jid}"
+    plans = {(m["id"], n): _part_plan(request, m, n) for m, _s, _i, n in items}
+    lost: list[dict] = []
     jobs = request.app.state.combining
     jobs[jid] = {"id": jid, "name": name, "running": False, "plates": len(items), "model_id": keys[0][0], "plate": keys[0][1]}
     try:
         async with _ARRANGE:
             jobs[jid]["running"] = True
             out = await asyncio.to_thread(build_combined, items, process, work, mode=mode,
-                                          supports=await asyncio.to_thread(_uses_supports, request, items))
+                                          supports=await asyncio.to_thread(_uses_supports, request, items),
+                                          plans=plans, lost=lost)
         # before the model shows up as ready: a page that opens it then finds its settings too
         small = await asyncio.to_thread(has_small_part, items)
         model, _dup = await lib.add(out, f"{name}.3mf", "phone")
@@ -535,7 +565,7 @@ async def _combine(request: Request, keys: list[tuple[str, int]], process: str, 
         over |= {"brim_type": "outer_only", "brim_width": 3}
     if over:
         sug["overrides"] = over
-    lib.set_suggested(model["id"], sug, f"Combined from: {names}")
+    lib.set_suggested(model["id"], sug, f"Combined from: {names}{_not_kept(lost)}")
     plain = [{"model_id": m["id"], "plate": n, "name": m["name"]} for m, _s, _i, n in items]
     request.app.state.db.execute("insert or replace into combined (model_id, sources_json) values (?, ?)",
                                  (model["id"], json.dumps(plain)))
@@ -561,7 +591,6 @@ def _nearest_slots(info, plate: int, canvas: list) -> dict[int, int]:
 async def slice_sources(model_id: str, request: Request, p: auth.Principal = Depends(auth.require_session)) -> dict:
     """Queue a slice of every source plate of a combined model that has none yet, with the combined model's process,
     the plate's saved settings over its designer's, and colours matched to the nearest CANVAS slot (for the comparison)."""
-    from ..library.presets import PlateSetups
     from ..library.slicing import SliceRequest
 
     s = request.app.state
@@ -583,11 +612,14 @@ async def slice_sources(model_id: str, request: Request, p: auth.Principal = Dep
         slots = {int(k): v for k, v in (saved.get("slots") or {}).items()}
         if not set(info.plate(n).colours or [1]) <= set(slots):
             slots = _nearest_slots(info, n, s.slicer.canvas())
+        parts = _part_plan(request, m, n)
         body = {"plate": n, "process": saved.get("process") or process or defaults.balanced(),
                 "overrides": {**theirs, **(saved.get("overrides") or {})}, "slots": slots,
                 # only for the time comparison: let OrcaSlicer leave room between parts (designer layouts made for
                 # another slicer can be too tight for its supports, e.g. the BB gun's Striker and Barrel)
-                "arrange": True, "keep_support_marks": saved.get("keep_support_marks", True)}
+                "arrange": True, "keep_support_marks": saved.get("keep_support_marks", True),
+                # (a model added to the plate is not part of this slice)
+                "use_part_settings": parts.use, "part_settings": {k: v for k, v in parts.edits.items() if not k.startswith("+")}}
         try:
             await asyncio.to_thread(s.slicer.submit, m["id"], SliceRequest.from_json(body))
             queued += 1
@@ -618,7 +650,8 @@ async def flat_model(model_id: str, request: Request, p: auth.Principal = Depend
         raise HTTPException(409, "this model is not ready yet")
     dest = request.app.state.settings.data_dir / "tmp" / f"flat-{uuid.uuid4().hex}.bin.gz"
     try:
-        part = await asyncio.to_thread(write_flat_file, lib.source_path(model), info, dest, model.get("name"),
+        extra = await asyncio.to_thread(flat_settings, lib.source_path(model), info.plates[0].index)
+        part = await asyncio.to_thread(write_flat_file, lib.source_path(model), info, dest, model.get("name"), extra=extra,
                                        support_marks=await asyncio.to_thread(lib.has_support_marks, model_id))
     except ValueError as e:
         raise HTTPException(422, str(e))
@@ -635,8 +668,17 @@ async def flat_model(model_id: str, request: Request, p: auth.Principal = Depend
 @router.put("/models/{model_id}/suggested")
 async def set_suggested(model_id: str, body: Suggested, request: Request,
                         p: auth.Principal = Depends(auth.require_session)) -> dict:
-    _get(request, model_id)
-    settings = body.model_dump(exclude={"notes"}, exclude_none=True)
+    lib = request.app.state.library
+    model = _get(request, model_id)
+    settings = body.model_dump(exclude={"notes", "parts"}, exclude_none=True)
+    if body.parts:
+        info = lib.info(model)
+        if info is None:
+            raise HTTPException(409, "this model is not ready yet")
+        try:
+            settings["parts"] = find_parts(body.parts, await asyncio.to_thread(part_names, lib.source_path(model), info))
+        except ValueError as e:
+            raise HTTPException(400, str(e))
     if "overrides" in settings:
         from ..library.slicing import SliceRequest
 
@@ -646,7 +688,7 @@ async def set_suggested(model_id: str, body: Suggested, request: Request,
             raise HTTPException(400, str(e))
     if "process" in settings and not settings["process"].strip():
         raise HTTPException(400, "process must be a non-empty string")
-    return request.app.state.library.set_suggested(model_id, settings, body.notes)
+    return lib.set_suggested(model_id, settings, body.notes)
 
 
 def _presets() -> list[str]:

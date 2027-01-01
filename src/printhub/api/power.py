@@ -30,5 +30,7 @@ def power(body: PowerBody, request: Request, p: auth.Principal = Depends(auth.re
     ok = ha.power(body.on)
     log_action(s.db, "power", {"on": body.on}, p.source, ok, error=None if ok else "Home Assistant not reachable")
     if not ok:
+        if getattr(ha, "refused", False):
+            raise HTTPException(503, "Home Assistant refused the saved user name or password, so nothing was switched")
         raise HTTPException(503, "Can't reach Home Assistant, so nothing was switched")
     return {"asked": True}

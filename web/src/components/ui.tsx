@@ -218,7 +218,7 @@ export function Sheet({ label, title, sub, lead, pinned, footer, side = false, o
 }) {
   const safe = "pb-[calc(16px+env(safe-area-inset-bottom))]";
   return (
-    <div className={`fixed inset-0 flex items-end justify-center bg-black/60 ${over ? "z-[45]" : "z-40"} ${side ? "desk:items-stretch desk:justify-end" : "desk:items-center desk:p-6"}`} onClick={onClose}>
+    <div className={`fixed inset-0 flex items-end justify-center bg-black/60 ${over ? "z-[55]" : "z-40"} ${side ? "desk:items-stretch desk:justify-end" : "desk:items-center desk:p-6"}`} onClick={onClose}>
       <div role="dialog" aria-label={label} onClick={(e) => e.stopPropagation()}
         className={`flex max-h-[90dvh] w-full max-w-xl flex-col rounded-t-[24px] bg-card pt-3 desk:pt-5 ${side ? "desk:max-h-none desk:w-[440px] desk:rounded-none" : "desk:max-w-[560px] desk:rounded-[24px]"}`}>
         <Grabber />
@@ -288,12 +288,16 @@ export function Tabs<T extends string>({ label, value, options, onChange }: {
   );
 }
 
+/** Empty room at the end of a page, so the floating bar covers none of it. */
+export const BarRoom = () => <div aria-hidden data-testid="bar-room" className="h-20 desk:hidden" />;
+
 /** The floating action pill at the bottom of a screen; content fades out underneath it. Fixed on the phone, just above
- *  the tab bar: a sticky one slipped under the tab bar while its own section was still low on the page. */
-export function ActionBar({ children }: { children: ReactNode }) {
+ *  the tab bar: a sticky one slipped under the tab bar while its own section was still low on the page.
+ *  `room={false}`: more of the page follows, and the page puts `BarRoom` at its own end. */
+export function ActionBar({ children, room = true }: { children: ReactNode; room?: boolean }) {
   return (
     <>
-    <div aria-hidden className="h-20 desk:hidden" />
+    {room && <BarRoom />}
     <div className="pointer-events-none fixed inset-x-0 bottom-[calc(80px+env(safe-area-inset-bottom))] z-10 mx-auto max-w-xl bg-gradient-to-t from-bg via-bg/80 to-transparent px-4 pb-3 pt-8 desk:sticky desk:bottom-0 desk:-mx-4 desk:max-w-none">
       <div className="pointer-events-auto mx-auto flex max-w-md items-center gap-1.5 rounded-full bg-white/[0.08] p-1.5 shadow-[0_10px_30px_-10px_rgb(0_0_0/0.8)] ring-1 ring-white/10 backdrop-blur-xl">
         {children}

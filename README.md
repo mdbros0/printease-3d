@@ -64,6 +64,11 @@ and what colours really cost. [The AI guide](docs/AI.md) has the skill, more thi
 - **Edit the plate.** Move, turn, scale, mirror, lay flat, add copies, auto-arrange, auto-orient, or put several models together.
 - **Simple or deep.** Pick a quality and go, or open walls, infill, supports, ironing, seams, prime tower and more. Save
   your own presets and filament profiles, or use the settings the designer chose.
+- **Every part its own way.** Give one part more walls and another a finer layer height, all in the same print. If the
+  designer already set that up in the file, it's kept, and the model page lists anything that isn't.
+
+![Several models on one plate, each with its own walls, infill, layer height and brim](docs/images/parts.jpg)
+
 - **See the actual toolpath** in 3D by filament, line type or speed, and compare two slices side by side.
 
 ## Watch and control
@@ -104,7 +109,7 @@ and what colours really cost. [The AI guide](docs/AI.md) has the skill, more thi
 | **Anywhere** | An app on your phone's home screen, private access away from home, PIN login, PC browser too |
 | **Find** | Printables, MakerWorld and Thingiverse in one search, saved models, comments and reviews, upload, share from your phone (Android) |
 | **Prepare** | Scale, rotate, mirror, move, lay on a face, copies, several models on one plate, auto-arrange, auto-orient for STL files |
-| **Slice** | Presets, your own presets, the designer's settings, supports (trees, critical areas only, the ones the designer painted), walls, infill, ironing, seams, brim, prime tower, textured or smooth plate |
+| **Slice** | Presets, your own presets, the designer's settings, separate settings for single parts, supports (trees, critical areas only, the ones the designer painted), walls, infill, ironing, seams, brim, prime tower, textured or smooth plate |
 | **Colour** | CANVAS slot matching, painted models, one-colour mode, spool shortage warning, auto refill |
 | **Check** | 3D toolpath by filament, line type or speed, layer slider and playback, compare two slices, cost before you print |
 | **Print** | Send, start, queue, start later, finish by, projects with copies and progress |

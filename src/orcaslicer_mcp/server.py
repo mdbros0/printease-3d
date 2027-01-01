@@ -178,7 +178,7 @@ def library_add_model(model_path: str, name: str = "", notes: str = "") -> dict:
 
 @mcp.tool()
 def library_set_suggested_settings(model_id: str, process: str = "", overrides: dict | None = None,
-                                   notes: str = "") -> dict:
+                                   notes: str = "", parts: dict | None = None) -> dict:
     """Set the slice settings PrintEase 3D offers the user for a library model. process: a process
     preset name (empty = leave to the default); overrides use the app's setting ids (checked by PrintEase 3D, which
     answers with the problem if one is wrong): layer_height, initial_layer_print_height, wall_loops,
@@ -188,7 +188,12 @@ def library_set_suggested_settings(model_id: str, process: str = "", overrides: 
     support_on_build_plate_only, brim_type, brim_width, skirt_loops, speed_pct (50-150),
     wall_generator, reduce_infill_retraction (true/false), infill_combination (true/false),
     reduce_crossing_wall (true/false). The old keys still work: infill_pct, walls, supports "off"|"normal"|"tree",
-    brim true|false. Replaces earlier suggestions: omitting settings or notes
+    brim true|false. parts: settings for single parts, on top of the plate's and the designer's own:
+    {part name or id: {setting: value}}, e.g. {"Lid": {"wall_loops": 5, "layer_height": 0.12}}; a name counts for
+    every part called that, null sets a value back to the plate's. Allowed per part: layer_height, wall_loops,
+    sparse_infill_density, sparse_infill_pattern, top_shell_layers, bottom_shell_layers, brim_type, brim_width,
+    seam_position, supports, support_style, support_coverage, support_threshold_angle. An unknown name is answered
+    with the model's part names. Replaces earlier suggestions: omitting settings, parts or notes
     clears the existing ones. Needs PrintEase 3D running.
     Never starts, heats or moves the printer."""
     settings: dict = {}
@@ -196,6 +201,8 @@ def library_set_suggested_settings(model_id: str, process: str = "", overrides: 
         settings["process"] = process
     if overrides:
         settings["overrides"] = overrides
+    if parts:
+        settings["parts"] = parts
     return _library(lambda: backend.set_suggested(model_id, settings, notes or None))
 
 
@@ -208,9 +215,10 @@ def library_list_models() -> list[dict]:
 
 @mcp.tool()
 def printer_info() -> dict:
-    """Elegoo Centauri 2 / Carbon 2 system info (LAN-only mode). Needs ELEGOO_HOST and
-    ELEGOO_TOKEN or ~/.config/elegoo_token."""
-    return elegoo.system_info(*elegoo.config())
+    """Elegoo Centauri 2 / Carbon 2 system info, through PrintEase 3D when it runs. Without it: LAN-only mode,
+    ELEGOO_HOST and ELEGOO_TOKEN or ~/.config/elegoo_token."""
+    via = _via_backend(backend.printer_info)
+    return via if via is not None else elegoo.system_info(*elegoo.config())
 
 
 @mcp.tool()
@@ -250,10 +258,9 @@ def save_filament_calibration(filament: str, flow: float | None = None, pressure
 def printer_status(raw: bool = False) -> dict:
     """Live state of the Elegoo printer: idle/printing/..., progress, temperatures, file.
     raw=True also returns the printer's full status payload (sub-status, error codes, CANVAS)."""
-    if not raw:  # the backend has no raw payload; raw=True asks the printer directly
-        via = _via_backend(backend.status)
-        if via is not None:
-            return via
+    via = _via_backend(lambda: {**backend.status(), **({"raw": backend.raw_status()} if raw else {})})
+    if via is not None:
+        return via
     st = elegoo.status(*elegoo.config())
     if not raw:
         st.pop("raw")

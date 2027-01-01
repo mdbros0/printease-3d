@@ -31,4 +31,12 @@ describe("AssistantCard", () => {
     expect(await screen.findByText(/installed Windows app/)).toBeInTheDocument();
     expect(screen.queryByRole("button")).toBeNull();
   });
+
+  it("copies the CC2 skill", async () => {
+    mockApi({ "GET /api/assistant": { body: { command, args: [], skill: "---\nname: cc2-printing" } } });
+    const user = userEvent.setup();
+    render(<AssistantCard />);
+    await user.click(await screen.findByRole("button", { name: "Copy the CC2 skill" }));
+    expect(await navigator.clipboard.readText()).toContain("name: cc2-printing");
+  });
 });

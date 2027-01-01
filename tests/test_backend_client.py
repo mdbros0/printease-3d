@@ -23,6 +23,7 @@ class FakeBackend(BaseHTTPRequestHandler):
     hits: list[str] = []
     uploads: list[bytes] = []
     upload_status = 200
+    offline = False
 
     def _reply(self, status, body):
         raw = json.dumps(body).encode()
@@ -42,7 +43,10 @@ class FakeBackend(BaseHTTPRequestHandler):
         FakeBackend.hits.append(f"GET {self.path}")
         if not self._authed():
             return
-        self._reply(200, STATE if self.path == "/api/status" else FILES)
+        if self.path == "/api/printer/raw" and FakeBackend.offline:
+            return self._reply(503, {"detail": "The printer is offline"})
+        self._reply(200, {"/api/status": STATE, "/api/printer/raw": {"machine_status": {"status": 2}},
+                          "/api/printer/info": {"error_code": 0, "system_info": {"sn": "S1"}}}.get(self.path, FILES))
 
     def do_POST(self):
         FakeBackend.hits.append(f"POST {self.path}")
@@ -128,9 +132,26 @@ def test_status_falls_back_when_backend_down(down, direct):
     assert set(st) == STATUS_KEYS and direct == ["status"]
 
 
-def test_raw_status_still_goes_direct(up, direct):
+def test_raw_status_and_info_use_the_apps_connection(up, direct, monkeypatch):
+    monkeypatch.setattr(elegoo, "config", lambda: pytest.fail("needs no printer address of its own"))
     st = server.printer_status(raw=True)
-    assert st["raw"] == {"x": 1} and direct == ["status"]
+    assert set(st) == STATUS_KEYS | {"raw"} and st["raw"] == {"machine_status": {"status": 2}} and st["state"] == "printing"
+    assert server.printer_info() == {"error_code": 0, "system_info": {"sn": "S1"}}
+    assert direct == []
+
+
+def test_raw_status_says_when_the_printer_is_offline(up, direct, monkeypatch):
+    monkeypatch.setattr(FakeBackend, "offline", True)
+    with pytest.raises(elegoo.PrinterError, match="offline"):
+        server.printer_status(raw=True)
+    assert direct == []
+
+
+def test_raw_status_and_info_go_direct_without_the_app(down, direct, monkeypatch):
+    monkeypatch.setattr(elegoo, "system_info", lambda h, t: direct.append("info") or {"error_code": 0})
+    assert server.printer_status(raw=True)["raw"] == {"x": 1}
+    server.printer_info()
+    assert direct == ["status", "info"]
 
 
 def test_files_via_backend_keep_the_shape(up, direct):
@@ -294,6 +315,8 @@ def test_library_tools_via_backend(mock, tmp_path):
     reply["body"] = {"id": "m1"}
     server.library_set_suggested_settings("m1", process="P", overrides={"walls": 3}, notes="n")
     assert json.loads(seen[-1].content) == {"process": "P", "overrides": {"walls": 3}, "notes": "n"}
+    server.library_set_suggested_settings("m1", parts={"Lid": {"wall_loops": 6, "brim_type": None}})
+    assert json.loads(seen[-1].content) == {"parts": {"Lid": {"wall_loops": 6, "brim_type": None}}}
     reply.update(status=404, body={"detail": "no such model"})
     with pytest.raises(orca.OrcaError, match="no such model"):
         server.library_set_suggested_settings("zz")

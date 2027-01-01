@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 ASSETS = Path(__file__).parent.parent.parent / "src" / "printhub" / "static" / "assets"
-LIMIT_ENTRY_JS = 540_000     # index-*.js, the app itself (was 384 KB; 472 KB after the Dec 13 workflow features)
+LIMIT_ENTRY_JS = 340_000     # index-*.js, what the first page needs (291 KB since the Library, Me and Setup screens load on their own, Dec 30; 545 KB before)
 LIMIT_CSS = 65_000           # (was 52 KB)
 LIMIT_TOTAL_JS = 1_150_000   # every .js chunk incl. three.js (was ~950 KB)
 

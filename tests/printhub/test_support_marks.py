@@ -377,6 +377,19 @@ def test_real_slice_supports_only_the_painted_wing(tmp_path):
 
 
 @pytest.mark.skipif(not HAVE, reason="needs OrcaSlicer and the PrintEase presets")
+def test_real_slice_with_critical_only_also_supports_what_is_painted(tmp_path):
+    src = tee_3mf(tmp_path / "tee.3mf", paint=ENFORCE)
+    info = read_3mf(src)
+
+    def go(marks):
+        req = SliceRequest.from_json({"plate": 1, "process": PROCESS, "slots": {"1": 0}, "keep_support_marks": marks,
+                                      "overrides": {"supports": True, "support_coverage": "critical"}})
+        return support_sides(run_slice(src, info, req, plan_tools(info, info.plates[0], req.slots, []), tmp_path / str(marks))["gcode"])
+    (left, right), (left_off, right_off) = go(True), go(False)
+    assert left > left_off * 1.1 and abs(right - right_off) < right_off * 0.05, (left, right, left_off, right_off)
+
+
+@pytest.mark.skipif(not HAVE, reason="needs OrcaSlicer and the PrintEase presets")
 def test_real_slice_of_a_split_model_keeps_the_blocked_wings_free(tmp_path):
     src = tee_3mf(tmp_path / "pair.3mf", pair=30)
     r = split_plate(src, read_3mf(src), 1, "Tee", PROCESS, tmp_path / "w")

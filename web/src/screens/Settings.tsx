@@ -21,8 +21,8 @@ const pushSupported = () => "serviceWorker" in navigator && "PushManager" in win
 
 /** What to quote when reporting a problem. */
 export function Version() {
-  const [v, setV] = useState("");
-  useEffect(() => { api<{ version?: string }>("/api/config").then((r) => setV(r?.version ?? ""), () => {}); }, []);
+  const [v, setV] = useState("");   // the version, and when a test build was made
+  useEffect(() => { api<{ version?: string; test_build?: string | null }>("/api/config").then((r) => setV(r?.version ? r.version + (r.test_build ? ` · test build, ${r.test_build}` : "") : ""), () => {}); }, []);
   return v ? <p className="mt-4 text-center text-xs text-faint">PrintEase 3D {v}</p> : null;
 }
 

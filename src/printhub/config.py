@@ -46,7 +46,7 @@ class Settings:
     bed_cool_c: float = 40.0  # 'bed cooled' notification threshold after a print (OctoEverywhere uses 40)
     ha_mqtt_host: str = ""  # Home Assistant broker for the publish-only bridge; empty = bridge off
     ha_mqtt_port: int = 1883
-    ha_mqtt_user: str = ""  # password: env HA_MQTT_PASSWORD
+    ha_mqtt_user: str = ""  # password: HA_MQTT_PASSWORD (environment, or saved with setx)
     preset_tag: str = "PrintEase"  # "0.20 Balanced – <tag>": which process presets are the everyday ones
     copy_suffix: str = " – My copy"  # added to the name of an edited filament profile
     pla_profile_prefix: str = ""  # prefer the user's own PLA profiles whose name contains this

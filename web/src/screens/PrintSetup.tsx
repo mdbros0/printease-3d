@@ -4,24 +4,27 @@ import { Box, Check, ChevronRight, LayoutGrid, ListChecks, LoaderCircle, Scissor
 import { AdvancedSheet } from "../components/AdvancedSheet";
 import { ActionBar, Banner, Button, CARD, FIELD, ICON, ICON_SM, LABEL, pillPrimary, SectionHeading, Segmented, Toggle } from "../components/ui";
 import { fileTools } from "../colourPlan";
-import { loadFlat, loadMarks, loadParts, namedParts, type Marks, type PartsFile } from "../editor/parts";
+import { asksForSupport, loadFlat, loadMarks, loadParts, namedParts, type Marks, type PartsFile } from "../editor/parts";
 import { AddModelSheet } from "../editor/AddModelSheet";
 import { Editor } from "../editor/Editor";
 import { PartsSheet } from "../editor/PartsSheet";
-import { addModelEntry, copyGroups, modelOf, removeModel, resetCopies, setCopyCount, withCopies } from "../editor/copies";
+import { addModelEntry, copyGroups, modelOf, objectOf, removeModel, resetCopies, setCopyCount, withCopies } from "../editor/copies";
+import { PartSettingsSheet } from "../editor/PartSettingsSheet";
 import { PlateView, type PartEdit as PlateEdit } from "../editor/PlateView";
 import {
-  arrangeParts, flatMarksUrl, marksUrl, partsUrl, startSlice, type Model, type PartEdit, type SliceRequest, type SliceRow,
+  arrangeParts, flatMarksUrl, marksUrl, partsUrl, startSlice, type Model, type PartEdit, type PartOwn, type SliceRequest, type SliceRow,
 } from "../library";
 import { api } from "../api";
 import { useAway } from "../away";
-import { anySmall, countOverrides, diffOverrides, effective, groupSummary, hiddenSettings, processChoices, SMALL_BRIM_MM, SMALL_PART_MM } from "../settings";
+import { anySmall, changesText, countOverrides, diffOverrides, effective, groupSummary, hiddenSettings, processChoices, SMALL_BRIM_MM, SMALL_PART_MM } from "../settings";
 import type { PrinterState } from "../types";
 import { useDesktop } from "../useDesktop";
 import { FilamentProfiles } from "../components/FilamentProfiles";
 import { ColourSlots, useSlotPlan } from "./ColourSlots";
 import { useSetup } from "./useSetup";
 import { DesignerSettings } from "../components/DesignerSettings";
+import { PartSettingsCard } from "../components/PartSettingsCard";
+import { areasOf, differences, differing, editsFor, hasSupportValues, partValues } from "../partSettings";
 
 const same = (a: number[], b: number[]) => a.length === b.length && a.every((v, i) => Math.abs(v - b[i]) < 1e-6);
 
@@ -83,6 +86,7 @@ export function PrintSetup({ model, plate, status, onSliced, together, onTogethe
   const [sheet, setSheet] = useState<{ group?: string } | null>(null);
   const [parts, setParts] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
+  const [setting, setSetting] = useState<string[] | null>(null);   // the parts whose own settings are open
   const [busy, setBusy] = useState(false);
   const [arranging, setArranging] = useState(false);
   const [splitting, setSplitting] = useState({ busy: false, error: "" });
@@ -101,7 +105,7 @@ export function PrintSetup({ model, plate, status, onSliced, together, onTogethe
   useEffect(() => {   // a saved plate that has other models on it: fetch their meshes again
     const want = [...new Set((values.parts ?? []).map((e) => modelOf(e.id)).filter((m): m is string => !!m && !added[m]))];
     let live = true;
-    for (const m of want) loadFlat(m).then((f) => live && setAdded((a) => (a[m] ? a : { ...a, [m]: f })), () => {});
+    for (const m of want) loadFlat(m).then((f) => live && setAdded((a) => (a[m] ? a : { ...a, [m]: namedParts(f, f.parts[0]?.name ?? "") })), () => {});
     return () => { live = false; };
   }, [values.parts, added]);
 
@@ -137,8 +141,42 @@ export function PrintSetup({ model, plate, status, onSliced, together, onTogethe
       setup.patch({ overrides: rest });
     } else setup.setOverride("layer_height", presetLayer);   // the designer's own layer height is under it: set the preset's back
   };
+  const smallIds = new Set((file?.parts ?? []).filter((p) => edits[p.id]?.include && anySmall([p.bbox])).map((p) => objectOf(p.id)));
   const brimOn = eff.brim_type === "outer_only" && Number(eff.brim_width) === SMALL_BRIM_MM;
   const supportsOn = !!eff.supports;
+
+  // Settings of single parts: the designer's (an added model brings its own) and the user's, for the parts of this plate only.
+  const groups = useMemo(() => (file ? copyGroups(file) : []), [file]);
+  const partOwn = useMemo(() => {
+    const out: Record<string, PartOwn> = { ...setup.partsOwn };
+    for (const [m, f] of Object.entries(added)) if (f.part_settings) out[`+${m}`] = f.part_settings;
+    return out;
+  }, [setup.partsOwn, added]);
+  // (an added model counts from the start: its shape may still be loading)
+  const hereIds = file ? [...new Set([...groups.map((g) => g.oid), ...(values.parts ?? []).map((e) => objectOf(e.id)).filter((id) => id.startsWith("+"))])]
+    : [...new Set([...Object.keys(partOwn), ...Object.keys(values.partSettings), ...(values.parts ?? []).map((e) => objectOf(e.id))])]
+      .filter((id) => !id.startsWith("+") || (values.parts ?? []).some((e) => objectOf(e.id) === id));
+  const partEdits = editsFor(values.partSettings, hereIds);
+  const lostSettings = groups.flatMap((g) => { const names = added[modelOf(g.oid) ?? ""]?.settings_lost; return names?.length ? [{ name: g.name, names }] : []; });
+  const hasPartSettings = hereIds.some((id) => partOwn[id] || partEdits[id]) || lostSettings.length > 0;
+  const partChoice = hasPartSettings ? { use_part_settings: values.usePartSettings, ...(Object.keys(partEdits).length ? { part_settings: partEdits } : {}) } : {};
+  const ownOf = (oid: string) => {
+    const v = partValues(partOwn[oid], partEdits[oid]);
+    if (!values.keepMarks) delete v.support_coverage;   // without the paint the slicer ignores "Painted only"
+    return v;
+  };
+  const partLines = groups.map((g) => ({ id: g.oid, name: g.parts.length > 1 ? `${g.name} ×${g.parts.length}` : g.name,
+    text: differences(spec, eff, ownOf(g.oid)), areas: areasOf(spec, eff, partOwn[g.oid], partEdits[g.oid]) }))
+    .filter((l) => l.text.length || l.areas.length);
+
+  const useOwn = hasPartSettings && values.usePartSettings;
+  const printing = groups.filter((g) => g.parts.some((p) => edits[p.id].include));
+  const bareSmall = useOwn ? printing.filter((g) => smallIds.has(g.oid) && ownOf(g.oid).brim_type === "no_brim").map((g) => g.name) : [];
+  const keeps: Record<string, number> = {};   // by setting: the parts that will not follow the plate's value
+  if (useOwn) for (const g of printing) for (const s of differing(spec, eff, ownOf(g.oid))) keeps[s.id] = (keeps[s.id] ?? 0) + 1;
+  const mixedLayers = useOwn && usedTrays.length > 1 && new Set(printing.map((g) => Number(ownOf(g.oid).layer_height ?? eff.layer_height))).size > 1;
+  const partSheet = { summary: (oid: string) => { const l = values.usePartSettings && partLines.find((x) => x.id === oid); return l ? [...l.text, ...l.areas].join(" · ") : ""; }, onOpen: setSetting };
+  const picks = groups.map((g) => ({ id: g.oid, name: g.name || "Part", count: g.parts.length }));
 
   /** Filament number of an added model (its parts carry it; 1 unless chosen). */
   const colourOf = (oid: string) => (values.parts ?? []).find((e) => `+${modelOf(e.id)}` === oid && e.colour)?.colour ?? 1;
@@ -159,7 +197,7 @@ export function PrintSetup({ model, plate, status, onSliced, together, onTogethe
     setError(""); setArranging(true);
     try {
       const sent = withColours(listOf(edits));
-      const r = await arrangeParts(model.id, plate, sent);
+      const r = await arrangeParts(model.id, plate, sent, partChoice);
       const left = r.unplaced?.length ?? 0;
       setFit(left ? { placed: sent.filter((p) => p.include).length - left, total: sent.filter((p) => p.include).length } : null);
       setup.patch({ parts: withColours(r.parts.map((p): PartEdit => ({ id: p.id, include: p.include, transform: p.transform }))) });
@@ -234,6 +272,7 @@ export function PrintSetup({ model, plate, status, onSliced, together, onTogethe
     for (const [m, url] of got) { if (m) out.added[m] = markFiles[url]; else out.base = markFiles[url]; }
     return out;
   }, [markUrls, markFiles]);
+  const onlyBlocked = useMemo(() => !!marks && !asksForSupport([marks.base, ...Object.values(marks.added)].filter((f): f is PartsFile => !!f?.colours)), [marks]);
   const joined = useRef(false);
   useEffect(() => {
     if (joined.current || !together?.length || !file || !values.process) return;
@@ -257,6 +296,7 @@ export function PrintSetup({ model, plate, status, onSliced, together, onTogethe
       profiles: Object.fromEntries(Object.entries(values.profiles).filter(([t]) => usedTrays.includes(Number(t))).map(([t, n]) => [String(t), n])),
     };
     if (hasMarks) body.keep_support_marks = values.keepMarks;
+    Object.assign(body, partChoice);
     if (isStl && values.orient) body.orient = true;   // only sent when on, like the server stores it
     if (edited && file) {
       body.parts = withColours(listOf(edits));
@@ -269,6 +309,7 @@ export function PrintSetup({ model, plate, status, onSliced, together, onTogethe
   async function split() {
     setSplitting({ busy: true, error: "" });
     try {
+      await setup.flush();   // the server splits with the saved settings of the parts
       const r = await api<{ model: Model }>(`/api/library/models/${model.id}/plates/${plate}/split`, { method: "POST", json: { process: values.process } });
       if (!here.current) { finishedAway(`${r.model.name} is in your library`); return; }
       setSplitting({ busy: false, error: "" });
@@ -304,7 +345,8 @@ export function PrintSetup({ model, plate, status, onSliced, together, onTogethe
   if (!setup.ready) return <p className="text-sm text-muted">Loading…</p>;
 
   const processes = values.process && !setup.processes.includes(values.process) ? [values.process, ...setup.processes] : setup.processes;
-  const adv = [groupSummary("quality", eff), groupSummary("strength", eff)].filter(Boolean).join(" · ");
+  const infill = eff.sparse_infill_density;
+  const adv = [changesText(n), groupSummary("quality", eff), groupSummary("strength", { wall_loops: eff.wall_loops }), infill != null ? `${infill}%` : ""].filter(Boolean).join(" · ");
 
   const plateView = file
     ? <PlateView parts={file.parts} meshes={file} filamentColours={filamentColours} edits={edits} marks={marks} />
@@ -394,6 +436,10 @@ export function PrintSetup({ model, plate, status, onSliced, together, onTogethe
 
       <DesignerSettings spec={spec} preset={preset} designer={designer} mine={values.overrides} on={values.useDesigner}
         onToggle={() => setup.patch({ useDesigner: !values.useDesigner })} />
+      {hasPartSettings && file && <PartSettingsCard on={values.usePartSettings} lines={partLines} lost={lostSettings}
+        supportsOff={!supportsOn && groups.some((g) => hasSupportValues(ownOf(g.oid)))}
+        onToggle={() => setup.patch({ usePartSettings: !values.usePartSettings })} />}
+      {mixedLayers && <Banner kind="warn">Parts have different layer heights. With several colours that adds many colour changes, and there is no prime tower.</Banner>}
       <Row icon={<Wrench {...ICON} />} title="Supports" sub={groupSummary("support", eff) + (hasMarks && !supportsOn ? " · has painted supports" : "")} onOpen={() => setSheet({ group: "support" })}
         trailing={<Toggle label="Supports" on={supportsOn} onChange={() => setup.setOverride("supports", !supportsOn)} />} />
       {hasMarks && supportsOn && <Row icon={<Paintbrush {...ICON} />} title="Use designer's painted supports" wrap
@@ -404,6 +450,7 @@ export function PrintSetup({ model, plate, status, onSliced, together, onTogethe
           <span className="min-w-0 flex-1">
             <span className="block font-semibold">{`Brim on: small parts`}</span>
             <span className="block text-xs text-muted">{`Some parts are under ${SMALL_PART_MM} × ${SMALL_PART_MM} mm, so a ${SMALL_BRIM_MM} mm brim helps them stick.`}</span>
+            {bareSmall.length > 0 && <span className="block text-xs text-warn [overflow-wrap:anywhere]">{`Still no brim: ${bareSmall.join(", ")}`}</span>}
           </span>
           <button type="button" aria-label="Turn off brim" onClick={() => { const { brim_width: _w, ...rest } = values.overrides; setup.patch({ overrides: { ...rest, brim_type: "no_brim" } }); }}
             className="min-h-9 shrink-0 rounded-full bg-raised px-3 text-xs font-semibold">Turn off</button>
@@ -413,13 +460,13 @@ export function PrintSetup({ model, plate, status, onSliced, together, onTogethe
         sub={values.orient ? "On · OrcaSlicer picks the best way up" : "Off · prints the way the file is"}
         trailing={<Toggle label="Auto-orient" on={values.orient} onChange={() => setup.patch({ orient: !values.orient })} />} />}
       <Row icon={<Grid3x3 {...ICON} />} title="Bed levelling"
-        sub={values.bedLevel ? "On · levels before printing" : "Off · skips levelling, uses the printer's saved bed mesh (untested)"}
+        sub={values.bedLevel ? "On · levels before printing" : "Off · skips levelling, uses the printer's saved bed mesh"}
         trailing={<Toggle label="Bed levelling" on={values.bedLevel} onChange={() => setup.patch({ bedLevel: !values.bedLevel })} />} />
-      <Row icon={<SlidersHorizontal {...ICON} />} title="Advanced settings" sub={`${n} ${n === 1 ? "override" : "overrides"}${adv ? ` · ${adv}` : ""}`}
+      <Row icon={<SlidersHorizontal {...ICON} />} title="Advanced settings" sub={adv}
         onOpen={() => setSheet({})} trailing={<ChevronRight {...ICON_SM} className="text-faint" />} />
 
       {error && <Banner kind="error" role="alert">{error}</Banner>}
-      <ActionBar>
+      <ActionBar room={false}>
         <Button kind="primary" className={pillPrimary} onClick={() => void slice()} disabled={busy || !values.process || included === 0}>
           <Scissors {...ICON_SM} />{busy ? "Slicing…" : "Slice"}
         </Button>
@@ -429,17 +476,23 @@ export function PrintSetup({ model, plate, status, onSliced, together, onTogethe
         <PartsSheet open={parts} file={file} edits={edits} onChange={setEdits} onArrange={() => void arrange()} arranging={arranging || wantArrange}
           copies={{ own, busy: arranging || wantArrange, note: fitNote, onCount: copiesOf, onReset: undoCopies,
             addModel: () => setAdding({ open: true }), removeModel: dropModel, filaments: fileTools(info, plateInfo).map((t) => ({ t: t.t, color: t.color })), colourOf, onColour: pickColour }}
+          settings={partSheet}
           split={onOpenModel ? { run: () => void split(), ...splitting } : undefined}
           onEdit={(id) => { setParts(false); setEditing(id); }} onClose={() => setParts(false)} />
+      )}
+      {setting && (
+        <PartSettingsSheet key={setting.join()} parts={picks.filter((p) => setting.includes(p.id))} others={picks.filter((p) => !setting.includes(p.id))}
+          spec={spec} plate={eff} own={partOwn} edits={partEdits} on={values.usePartSettings}
+          onChange={(next) => setup.patch({ partSettings: next })} onClose={() => setSetting(null)} />
       )}
       <AddModelSheet open={adding.open} busy={!!adding.busy} error={adding.error} current={model} onPlate={onPlate} onAdd={(ms) => void addModels(ms)} onClose={() => setAdding({ open: false })} />
       {file && editing && (
         <Editor file={file} edits={edits} onChange={setEdits} partId={editing} onClose={() => setEditing(null)}
-          onArrange={() => void arrange()} arranging={arranging} filamentColours={filamentColours} marks={marks} />
+          onArrange={() => void arrange()} arranging={arranging} filamentColours={filamentColours} marks={marks} settings={partSheet} />
       )}
       <AdvancedSheet open={!!sheet} group={sheet?.group} spec={spec} preset={base} process={values.process}
         values={noPaint ? { ...values.overrides, support_coverage: "auto" } : values.overrides}
-        hidden={hiddenSettings(eff, usedTrays)} marks={hasMarks && values.keepMarks}
+        hidden={hiddenSettings(eff, usedTrays)} marks={hasMarks && values.keepMarks} onlyBlocked={onlyBlocked} keeps={keeps}
         onChange={setup.setOverride} onReset={setup.reset} onApplyPreset={setup.applyPreset} onClose={() => setSheet(null)} />
     </div>
   );

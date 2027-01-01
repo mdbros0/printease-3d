@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  getDefaults, getPresetValues, getSettingsSpec, putSetup, type PartEdit, type Preset, type SettingsSpec, type SettingValues, type Setup,
+  getDefaults, getPresetValues, getSettingsSpec, putSetup, type PartEdit, type PartEdits, type PartOwn, type Preset, type SettingsSpec, type SettingValues, type Setup,
 } from "../library";
 import { api } from "../api";
 import { diffOverrides } from "../settings";
@@ -14,10 +14,12 @@ export interface SetupValues {
   profiles: Record<number, string>; // slot (tray) -> filament profile picked by hand; absent = automatic
   keepMarks: boolean; // use the designer's painted supports, blockers and enforcers
   useDesigner: boolean; // apply the 3MF designer's settings under the user's own
+  usePartSettings: boolean; // settings of single parts, the designer's and the user's
+  partSettings: PartEdits; // the user's, by part id
 }
 
 const BED_KEY = "printhub.start.bed_level"; // StartConfirm's remembered choice, the default for a plate with no saved setup
-const EMPTY: SetupValues = { process: "", overrides: {}, slots: {}, colourMode: "multi", singleSlot: null, parts: null, bedLevel: true, plateType: "textured", orient: false, profiles: {}, keepMarks: true, useDesigner: true };
+const EMPTY: SetupValues = { process: "", overrides: {}, slots: {}, colourMode: "multi", singleSlot: null, parts: null, bedLevel: true, plateType: "textured", orient: false, profiles: {}, keepMarks: true, useDesigner: true, usePartSettings: true, partSettings: {} };
 export const SAVE_DELAY_MS = 800;
 
 /** What a setting is before the user touches it: the preset, with the designer's choices on top when switched on. */
@@ -28,6 +30,8 @@ export function setupBody(v: SetupValues, preset: SettingValues): Setup {
   return {
     ...(v.useDesigner ? {} : { use_designer: false }),
     ...(v.keepMarks ? {} : { keep_support_marks: false }),
+    ...(v.usePartSettings ? {} : { use_part_settings: false }),
+    ...(Object.keys(v.partSettings).length ? { part_settings: v.partSettings } : {}),
     process: v.process, overrides: diffOverrides(v.overrides, preset),
     slots: Object.fromEntries(Object.entries(v.slots).map(([t, s]) => [String(t), s])),
     colour_mode: v.colourMode, single_slot: v.singleSlot, parts: v.parts, bed_level: v.bedLevel, plate_type: v.plateType, orient: v.orient,
@@ -58,6 +62,8 @@ export function useSetup(modelId: string, plate: number) {
   const [values, setValues] = useState<SetupValues>(EMPTY);
   const [suggestedNewer, setSuggestedNewer] = useState(false);
   const [designer, setDesigner] = useState<SettingValues>({});
+  const [partsOwn, setPartsOwn] = useState<Record<string, PartOwn>>({});
+  const suggestedParts = useRef<PartEdits>({});
   const base = baseValues(preset.values, designer, values.useDesigner);
   const dirty = useRef(false);
   const latest = useRef({ values, preset, base, designer });
@@ -78,10 +84,12 @@ export function useSetup(modelId: string, plate: number) {
       const bed = localStorage.getItem(BED_KEY) !== "0";
       const theirs = d.designer_overrides ?? {};
       setDesigner(theirs);
+      setPartsOwn(d.parts_own ?? {});
+      suggestedParts.current = d.suggested_part_settings ?? {};
       // the user's own values: saved ones, else what the server suggests beyond the preset
       const mine = d.setup?.overrides ?? diffOverrides(d.overrides ?? {}, d.preset_values ?? {});
       const saved = fromSetup(d.setup);
-      setValues({ ...EMPTY, bedLevel: bed, ...saved, process: d.process ?? "",
+      setValues({ ...EMPTY, bedLevel: bed, ...saved, usePartSettings: d.use_part_settings ?? true, partSettings: d.part_settings ?? {}, process: d.process ?? "",
         overrides: diffOverrides(mine, baseValues(d.preset_values ?? {}, theirs, saved.useDesigner ?? true)) });
       setSuggestedNewer(!!d.suggested_newer);
       setReady(true);
@@ -100,17 +108,17 @@ export function useSetup(modelId: string, plate: number) {
 
   // debounced save; a pending save is sent when the screen closes
   const send = useCallback(() => {
-    if (!dirty.current) return;
+    if (!dirty.current) return Promise.resolve();
     dirty.current = false;
     const { values: v, base: b } = latest.current;
-    putSetup(modelId, plate, setupBody(v, b)).then(() => { setSaveError(""); setSavedAt(Date.now()); }, (e: Error) => setSaveError(`Could not save these settings: ${e.message}`));
+    return putSetup(modelId, plate, setupBody(v, b)).then(() => { setSaveError(""); setSavedAt(Date.now()); }, (e: Error) => setSaveError(`Could not save these settings: ${e.message}`));
   }, [modelId, plate]);
   useEffect(() => {
     if (!dirty.current) return;
     const t = setTimeout(send, SAVE_DELAY_MS);
     return () => clearTimeout(t);
   }, [values, preset, send]);
-  useEffect(() => send, [send]);
+  useEffect(() => () => void send(), [send]);
 
   const patch = useCallback((p: Partial<SetupValues>) => { dirty.current = true; setValues((v) => ({ ...v, ...p })); }, []);
   const setOverride = useCallback((id: string, value: unknown) => {
@@ -122,13 +130,17 @@ export function useSetup(modelId: string, plate: number) {
   /** "Use them": drop the saved process and overrides (the server then falls back to Claude's suggestion), keep the rest. */
   const useSuggested = useCallback(async () => {
     const v = latest.current.values;
-    const { process: _p, overrides: _o, ...rest } = setupBody(v, latest.current.base);
+    const { process: _p, overrides: _o, part_settings, use_part_settings, ...rest } = setupBody(v, latest.current.base);
     dirty.current = false;
     try {
-      await putSetup(modelId, plate, rest);
+      // the user's settings of single parts stay when the suggestion has none
+      const keep = Object.keys(suggestedParts.current).length ? {}
+        : { ...(use_part_settings === false ? { use_part_settings } : {}), ...(part_settings ? { part_settings } : {}) };
+      await putSetup(modelId, plate, { ...rest, ...keep });
       const d = await getDefaults(modelId, plate);
       setPreset({ process: d.process, values: d.preset_values ?? {} });
-      setValues((cur) => ({ ...cur, process: d.process, overrides: diffOverrides(d.overrides ?? {}, d.preset_values ?? {}) }));
+      setValues((cur) => ({ ...cur, process: d.process, overrides: diffOverrides(d.overrides ?? {}, d.preset_values ?? {}),
+        usePartSettings: d.use_part_settings ?? true, partSettings: d.part_settings ?? {} }));
       setDesigner(d.designer_overrides ?? {});
       setSuggestedNewer(false);
     } catch (e) {
@@ -136,5 +148,5 @@ export function useSetup(modelId: string, plate: number) {
     }
   }, [modelId, plate]);
 
-  return { ready, error, saveError, savedAt, spec, processes, preset: preset.values, base, designer, values, patch, setOverride, reset, applyPreset, suggestedNewer, useSuggested };
+  return { ready, error, saveError, savedAt, spec, processes, preset: preset.values, base, designer, partsOwn, values, flush: send, patch, setOverride, reset, applyPreset, suggestedNewer, useSuggested };
 }

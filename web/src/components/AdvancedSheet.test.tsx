@@ -33,7 +33,7 @@ describe("AdvancedSheet", () => {
     mockApi({ "GET /api/settings/presets": { body: [] } });
     render(<AdvancedSheet {...props({ group: "strength" })} />);
     expect(screen.getByRole("heading", { name: "Advanced settings" })).toBeInTheDocument();
-    expect(screen.getByText("Overrides the 0.20 Balanced preset")).toBeInTheDocument();
+    expect(screen.getByText("Based on the 0.20 Balanced preset")).toBeInTheDocument();
     expect(screen.getByLabelText("Increase Walls")).toBeInTheDocument();
     expect(screen.queryByLabelText("Increase Layer height")).toBeNull();
   });
@@ -59,10 +59,11 @@ describe("AdvancedSheet", () => {
         choices: [["auto", "Auto"], ["critical", "Critical only"], ["painted", "Painted only"]] }] };
     const at = (support_coverage: string, marks: boolean) => props({ spec, group: "support", marks, preset: { support_coverage } });
     const { rerender } = render(<AdvancedSheet {...at("auto", false)} />);
-    expect(screen.queryByText("Painted only")).toBeNull();
+    expect(screen.queryByText(/painted/i)).toBeNull();
     rerender(<AdvancedSheet {...at("auto", true)} />);
     // three long labels do not fit beside the name on a phone: a list instead of buttons
-    expect(within(screen.getByRole("combobox", { name: "Support areas" })).getByText("Painted only")).toBeInTheDocument();
+    expect(within(screen.getByRole("combobox", { name: "Support areas" })).getByText("Only where painted")).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "Auto + painted" })).toBeInTheDocument();
     rerender(<AdvancedSheet {...at("painted", false)} />);   // already chosen: shown as it is
     expect(screen.getByRole("combobox", { name: "Support areas" })).toHaveValue("painted");
   });
@@ -163,7 +164,17 @@ describe("AdvancedSheet", () => {
     expect(within(strength).getByTestId("override-dot")).toBeInTheDocument();
     expect(within(strength).getByText("4 walls · Grid")).toBeInTheDocument();
     expect(within(screen.getByRole("region", { name: "Quality" })).queryByTestId("override-dot")).toBeNull();
-    expect(screen.getByText("1 override")).toBeInTheDocument();
+    expect(screen.getByText("1 change")).toBeInTheDocument();
+  });
+
+  it("says how many parts keep their own value of a setting", () => {
+    mockApi({ "GET /api/settings/presets": { body: [] } });
+    const { rerender } = render(<AdvancedSheet {...props({ group: "strength", keeps: { wall_loops: 15 } })} />);
+    expect(screen.getByText(/^15 parts keep their own /)).toBeInTheDocument();
+    rerender(<AdvancedSheet {...props({ group: "strength", keeps: { wall_loops: 1 } })} />);
+    expect(screen.getByText(/^1 part keeps its own /)).toBeInTheDocument();
+    rerender(<AdvancedSheet {...props({ group: "strength" })} />);
+    expect(screen.queryByText(/its own|their own/)).toBeNull();
   });
 
   it("Reset calls onReset and is disabled with nothing overridden", async () => {

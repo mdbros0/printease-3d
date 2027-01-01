@@ -3,7 +3,7 @@ import { api } from "../api";
 import { useToast } from "../toast";
 import { Button, CARD, HELP } from "./ui";
 
-interface Assistant { command: string | null; args: string[] }
+interface Assistant { command: string | null; args: string[]; skill?: string }
 
 /** The quotes around -- matter: PowerShell drops a bare one, and claude then refuses -m. */
 export const forClaudeCode = (a: Assistant) => `claude mcp add --scope user printease "--" "${a.command}" ${a.args.join(" ")}`;
@@ -28,6 +28,10 @@ export function AssistantCard() {
       <p className={HELP}>Paste it into PowerShell and press Enter.</p>
       <Button className="w-full" onClick={() => void copy(forOtherApps(a))}>Copy for Claude Desktop</Button>
       <p className={HELP}>In Claude: Settings &gt; Developer &gt; Edit Config. Paste it into that file, save, and restart Claude. If the file already lists servers, add only the printease part. Other MCP apps use the same text.</p>
+      {a.skill && <>
+        <Button className="w-full" onClick={() => void copy(a.skill!)}>Copy the CC2 skill</Button>
+        <p className={HELP}>Optional. Paste it into a chat with your AI: it teaches it to print well on this printer.</p>
+      </>}
       {shown && <textarea readOnly aria-label="Copy this" rows={7} value={shown} onFocus={(e) => e.target.select()} className="w-full rounded-[12px] bg-black/40 p-3 font-mono text-xs" />}
     </div>
   );

@@ -2,7 +2,7 @@
 
 Frames (see parts.py): the phone and `PartInfo` work in the G-code frame of the single-plate 3MF
 that `extract_plate` builds (bed 0-256). That file itself holds translations shifted by -SHIFT,
-because the CLI adds SHIFT back when it slices a file without `printable_area` (spec 5.2a):
+because the CLI adds SHIFT back in the G-code; its project settings name the CC2's bed and nothing else:
 
     G-code xy = extracted-file xy + SHIFT = original-file xy - plate grid origin
 
@@ -21,7 +21,7 @@ import re
 import shutil
 import tempfile
 import zipfile
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from xml.sax.saxutils import quoteattr
 from xml.etree import ElementTree as ET
@@ -29,10 +29,12 @@ from xml.etree import ElementTree as ET
 import numpy as np
 
 from .. import defaults
-from .parts import ASSUMED_BED, GAP, IDENT12, SHIFT, _apply, _mat, _Model, _read_settings, plate_origin
+from .part_settings import PartPlan, write
+from .parts import ASSUMED_BED, BED_SETTINGS, GAP, IDENT12, SHIFT, MarkedPiece, _apply, _mat, _Model, _read_settings, plate_origin
 from .strip import CHUNK, strip_3mf
 from .threemf import ModelInfo, ThreeMFError, root_model_path
 
+PROJECT = "Metadata/project_settings.config"
 SIDECAR = "Metadata/printhub_parts.json"   # part ids of the items in file order (written by extract/apply)
 MODEL_TYPES = {"outer wall", "inner wall", "overhang wall", "sparse infill", "internal solid infill",
                "top surface", "bottom surface", "bridge", "internal bridge", "gap infill", "solid infill"}
@@ -66,6 +68,8 @@ class AddedModel:
     info: ModelInfo
     name: str
     plate: int | None = None   # which of its plates (Combine plates); None = the first
+    plan: PartPlan | None = None   # what to do with the settings of its own parts (Combine plates); None = as for the plate it joins
+    only: str | None = None    # just this part of that plate
 
 
 def is_copy_id(pid: str, valid_ids) -> bool:
@@ -158,11 +162,12 @@ def _fmt(tr: list[float]) -> str:
 
 
 def _rewrite(src: Path, dst: Path, items: list[_Item], ops: dict[int, list[float] | None], ids: list[str],
-             plate: int | list[int] | None = None) -> Path:
+             plate: int | list[int] | None = None, extract: bool = False) -> Path:
     """Copy `src` to `dst` with build items re-transformed (`ops[index]` = 12 numbers) or removed (None).
     Removed items also leave the plate and assemble lists of model_settings.config; the remaining
     instances are renumbered 0.. per object. `plate` keeps only that plate, renumbered 1. `ids` are the
-    part ids of the kept items, in order (sidecar file)."""
+    part ids of the kept items, in order (sidecar file). `extract` makes it a file the CLI
+    slices where it stands: the bed's size, a plate entry listing the items if it has none, and the stamp of a project file."""
     kept = [it for it in items if ops.get(it.index, True) is not None]
     renum: dict[tuple[str, int], int] = {}
     count: dict[str, int] = {}
@@ -185,17 +190,25 @@ def _rewrite(src: Path, dst: Path, items: list[_Item], ops: dict[int, list[float
 
     with zipfile.ZipFile(src) as zi, zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED) as zo:
         rp = root_model_path(zi)
+        prusa = any(n.startswith("Metadata/Slic3r_PE") for n in zi.namelist())   # its colours are read only from a file of its own kind
+        if extract:
+            zo.writestr(PROJECT, json.dumps(BED_SETTINGS), zipfile.ZIP_DEFLATED)
+            if "Metadata/model_settings.config" not in zi.namelist() and not prusa:
+                zo.writestr("Metadata/model_settings.config", _add_plate(b"<config/>", list(renum.values()), kept), zipfile.ZIP_DEFLATED)
         for info in zi.infolist():
             name = info.filename
-            if info.is_dir() or name == SIDECAR:
+            if info.is_dir() or name == SIDECAR or (extract and name == PROJECT):
                 continue
             if name == rp:
                 data = zi.read(name)
+                if extract and not prusa:
+                    data = _stamp(data)
                 cut = data.rfind(b"<build")
                 data = data[:cut] + _ITEM.sub(lambda m, c=[0]: fix_item(m, c), data[cut:])
                 zo.writestr(name, data, zipfile.ZIP_DEFLATED)
             elif name == "Metadata/model_settings.config":
-                zo.writestr(name, _fix_settings(zi.read(name), renum, plate), zipfile.ZIP_DEFLATED)
+                data = _fix_settings(zi.read(name), renum, plate)
+                zo.writestr(name, _add_plate(data, list(renum.values()), kept) if extract else data, zipfile.ZIP_DEFLATED)
             else:
                 out_info = zipfile.ZipInfo(name, info.date_time)
                 out_info.compress_type = zipfile.ZIP_DEFLATED
@@ -203,6 +216,34 @@ def _rewrite(src: Path, dst: Path, items: list[_Item], ops: dict[int, list[float
                     shutil.copyfileobj(f, w, CHUNK)
         zo.writestr(SIDECAR, json.dumps({"ids": ids}), zipfile.ZIP_DEFLATED)
     return dst
+
+
+_APP = re.compile(rb'<metadata\s+name="Application"\s*>([^<]*)</metadata>')
+
+
+def _stamp(root_model: bytes) -> bytes:
+    """`root_model` saved by a slicer whose plates the CLI honours; it re-arranges a file of any other program."""
+    m = _APP.search(root_model)
+    if m and m.group(1).startswith((b"BambuStudio", b"OrcaSlicer")):
+        return root_model
+    if m:
+        root_model = root_model[:m.start()] + root_model[m.end():]
+    at = root_model.index(b">", root_model.index(b"<model")) + 1
+    return root_model[:at] + b'<metadata name="Application">BambuStudio-02.00.00.00</metadata>' + root_model[at:]
+
+
+def _add_plate(xml: bytes, numbers: list[int], kept: list[_Item]) -> bytes:
+    """`xml` (a model_settings.config) with plate 1 holding the items `kept`, each with its instance number, unless it has plates."""
+    root = ET.fromstring(xml)
+    if root.find("plate") is not None:
+        return xml
+    pl = ET.SubElement(root, "plate")
+    ET.SubElement(pl, "metadata", key="plater_id", value="1")
+    for it, k in zip(kept, numbers):
+        mi = ET.SubElement(pl, "model_instance")
+        ET.SubElement(mi, "metadata", key="object_id", value=str(it.oid))
+        ET.SubElement(mi, "metadata", key="instance_id", value=str(k))
+    return ET.tostring(root, encoding="utf-8", xml_declaration=True)
 
 
 def _fix_settings(xml: bytes, renum: dict[tuple[str, int], int], plate: int | list[int] | None) -> bytes:
@@ -332,25 +373,32 @@ def _add_instances(xml: bytes, added: list[tuple[str, int]]) -> bytes:
 
 
 def add_models(src: Path, dst: Path, added: dict[str, AddedModel], ids: list[str], extruders: dict[str, int],
-               keep_order: bool = False, keep_support_marks: bool = True) -> Path:
+               keep_order: bool = False, keep_support_marks: bool = True, plan: PartPlan | None = None, lost: list | None = None) -> Path:
     """`src` with the added models' objects (one new object per model, the mesh flattened and centred on its
     footprint, lowest point at z 0) and one build item per id of `ids` (`+model#k`), standing at the bed centre.
-    A model with support marks keeps its separate meshes as parts of that object instead, so the marks stay on them
-    (unless `keep_support_marks` is off). Each object gets plate and settings entries; `extruders[model]` is its (already mapped) extruder."""
-    from .parts import flatten_model, marked_pieces
+    A model with support marks, a painted seam or areas with settings of their own keeps its separate meshes as parts of that object
+    instead, so those stay on them (support marks unless `keep_support_marks` is off). Each object gets plate and settings entries;
+    `extruders[model]` is its (already mapped) extruder. `plan`: which settings of single parts to use, its edits under `+model`;
+    `lost` is told what a model's parts disagree on: [{"where", "names"}]."""
+    from .joined import join_pieces, join_settings, needs_pieces, pieces_of
+    from .parts import flatten_model
 
     with zipfile.ZipFile(src) as z:
         rp = root_model_path(z)
         data = z.read(rp)
         items = _scan_items(z.read(rp))
         old_ids = _ids_of(z, items)
-        has_parts = "Metadata/model_settings.config" in z.namelist()   # else a blocker could not be told from the model
+        has_config = "Metadata/model_settings.config" in z.namelist()
     top = max([int(m) for m in re.findall(rb'<object\b[^>]*?\bid="(\d+)"', data)] + [0])
     # keep_order: the objects and items follow `ids` (one-at-a-time printing goes in that order)
     order = list(ids) if keep_order else sorted(ids, key=lambda c: (c.split("#")[0], int(c.split("#")[1])))
     oid_of: dict[str, int] = {}
     meshes = b""
-    parts_of: dict[int, list[tuple[int, str]]] = {}   # object -> its parts (id, subtype), for a model with support marks
+    parts_of: dict[int, list[tuple[int, MarkedPiece]]] = {}   # object -> its parts (id, mesh), for a model kept in separate meshes
+    values_of: dict[int, dict] = {}   # object -> its own settings
+    read_once: dict = {}
+    all_pieces: dict[tuple, list[MarkedPiece]] = {}
+    plan = plan or PartPlan()
     for pid in order:
         mid = added_model(pid)
         if mid is None or mid not in added:
@@ -358,14 +406,23 @@ def add_models(src: Path, dst: Path, added: dict[str, AddedModel], ids: list[str
         if mid in oid_of:
             continue
         am = added[mid]
-        flat = flatten_model(am.source, am.info, plate=am.plate)
+        flat = flatten_model(am.source, am.info, plate=am.plate, only=am.only, cache=read_once)
         n = am.plate if am.plate is not None else am.info.plates[0].index
-        pieces = marked_pieces(am.source, am.info, n, flat.offset) if keep_support_marks and has_parts else []
+        own = am.plan or replace(plan, edits={}, marks=keep_support_marks)
+        joined = join_settings(am.source, n, own, plan.edits.get(f"+{mid}"), am.only)
+        if joined.lost and lost is not None:
+            lost.append({"where": am.name, "names": joined.lost})
+        pieces = []
+        if needs_pieces(am.source, am.info, n, joined, keep_support_marks):
+            if (am.source, n) not in all_pieces:
+                all_pieces[am.source, n] = pieces_of(am.source, am.info, n)
+            pieces = join_pieces(all_pieces[am.source, n], joined, flat.offset, keep_support_marks, am.only)
+        values_of[top + len(pieces) + 1] = joined.values
         if pieces:
             comps, kids = b"", []
             for p in pieces:
                 top += 1
-                kids.append((top, p.subtype))
+                kids.append((top, p))
                 meshes += f'<object id="{top}" type="model">'.encode() + p.mesh + b"</object>"
                 comps += f'<component objectid="{top}" transform="{_fmt(p.transform)}"/>'.encode()
             top += 1
@@ -379,6 +436,10 @@ def add_models(src: Path, dst: Path, added: dict[str, AddedModel], ids: list[str
         tris = "".join(f'<triangle v1="{a}" v2="{b}" v3="{c}"/>' for a, b, c in flat.tris)
         meshes += (f'<object id="{top}" name={quoteattr(added[mid].name)} type="model"><mesh><vertices>{verts}</vertices>'
                    f'<triangles>{tris}</triangles></mesh></object>').encode()
+    if not has_config and (parts_of or any(values_of.values())):   # without one a blocker could not be told from the model
+        has_config, new_config = True, b"<config/>"
+    else:
+        new_config = None
     pose = _fmt([1, 0, 0, 0, 1, 0, 0, 0, 1, 128 - SHIFT[0], 128 - SHIFT[1], 0])
     tags = b"".join(f'<item objectid="{oid_of[added_model(pid)]}" transform="{pose}" printable="1"/>'.encode() for pid in order)
     count: dict[int, int] = {}
@@ -387,7 +448,10 @@ def add_models(src: Path, dst: Path, added: dict[str, AddedModel], ids: list[str
         o = oid_of[added_model(pid)]
         inst.append((o, count.get(o, 0)))
         count[o] = count.get(o, 0) + 1
+    objs = [(o, added[m].name, extruders.get(m, 1)) for m, o in oid_of.items()]
     with zipfile.ZipFile(src) as zi, zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED) as zo:
+        if new_config:
+            zo.writestr("Metadata/model_settings.config", _add_objects(new_config, objs, inst, parts_of, values_of), zipfile.ZIP_DEFLATED)
         for info in zi.infolist():
             name = info.filename
             if info.is_dir() or name == SIDECAR:
@@ -399,14 +463,14 @@ def add_models(src: Path, dst: Path, added: dict[str, AddedModel], ids: list[str
                 b = blob.rfind(b"</build>")
                 blob = blob[:b] + tags + blob[b:]
             elif name == "Metadata/model_settings.config":
-                blob = _add_objects(blob, [(o, added[m].name, extruders.get(m, 1)) for m, o in oid_of.items()], inst, parts_of)
+                blob = _add_objects(blob, objs, inst, parts_of, values_of)
             zo.writestr(name, blob, zipfile.ZIP_DEFLATED)
         zo.writestr(SIDECAR, json.dumps({"ids": old_ids + order}), zipfile.ZIP_DEFLATED)
     return dst
 
 
 def _add_objects(xml: bytes, objs: list[tuple[int, str, int]], inst: list[tuple[int, int]],
-                 parts_of: dict[int, list[tuple[int, str]]] | None = None) -> bytes:
+                 parts_of: dict[int, list[tuple[int, MarkedPiece]]], values_of: dict[int, dict]) -> bytes:
     root = ET.fromstring(xml)
     first_plate = next(iter(root.findall("plate")), None)
     at = list(root).index(first_plate) if first_plate is not None else len(root)
@@ -414,9 +478,13 @@ def _add_objects(xml: bytes, objs: list[tuple[int, str, int]], inst: list[tuple[
         o = ET.Element("object", id=str(oid))
         ET.SubElement(o, "metadata", key="name", value=name)
         ET.SubElement(o, "metadata", key="extruder", value=str(ext))
-        for pid, subtype in (parts_of or {}).get(oid, []):
-            part = ET.SubElement(o, "part", id=str(pid), subtype=subtype)
-            ET.SubElement(part, "metadata", key="name", value=name if subtype == "normal_part" else subtype.replace("_", " "))
+        for k_, v in write(values_of.get(oid, {})).items():
+            ET.SubElement(o, "metadata", key=k_, value=v)
+        for pid, p in parts_of.get(oid, []):
+            part = ET.SubElement(o, "part", id=str(pid), subtype=p.subtype)
+            ET.SubElement(part, "metadata", key="name", value=p.name or (name if p.subtype == "normal_part" else p.subtype.replace("_", " ")))
+            for k_, v in write(p.settings).items():
+                ET.SubElement(part, "metadata", key=k_, value=v)
         root.insert(at + k, o)
     if first_plate is not None:
         for oid, k in inst:
@@ -484,7 +552,7 @@ def extract_plates(stripped: Path, out: Path, plates: list[tuple[int, tuple[floa
             ops[it.index] = _sub(it.tr, *d)
             ids.append(f"{it.oid}#{it.k}")
     keep = [p for p, _ in plates] if settings.plates else None
-    return _rewrite(stripped, out, items, ops, ids, keep)
+    return _rewrite(stripped, out, items, ops, ids, keep, extract=True)
 
 
 # ---------------------------------------------------------------- edits
@@ -504,14 +572,14 @@ def _bounds(verts: np.ndarray, m12: list[float]) -> np.ndarray:
 
 def apply_edits(extracted: Path, out: Path, source_info: ModelInfo, plate: int, parts: list[dict],
                 added: dict[str, AddedModel] | None = None, extruder_map: dict[int, int] | None = None,
-                keep_support_marks: bool = True) -> list[list[float]]:
+                keep_support_marks: bool = True, plan: PartPlan | None = None, lost: list | None = None) -> list[list[float]]:
     """Write `out` = `extracted` with the phone's edits: skipped parts removed (item, plate instance and
     assemble entry), kept parts given their transform (G-code frame -> file frame by -SHIFT) with z set so
     the lowest vertex of the FULL mesh is at 0. A part without `transform` keeps its pose (z still dropped).
     Parts the request does not list are left alone. Ids `oid#k` beyond the plate's own items are copies (more
     build items of that object); ids `+model#k` are instances of another library model (`added`), whose
     extruder is the part's `colour` (default 1) through `extruder_map`; they bring their support marks along
-    unless `keep_support_marks` is off (the plate's own were kept or removed by `strip_3mf`). Returns the expected model footprint
+    unless `keep_support_marks` is off (the plate's own were kept or removed by `strip_3mf`), and the settings of their parts as `plan` and `lost` say (see `add_models`). Returns the expected model footprint
     `[minx, miny, maxx, maxy]` (G-code frame) of each included part, in request order."""
     source_info.plate(plate)
     parts = validate_parts(parts)
@@ -537,7 +605,7 @@ def apply_edits(extracted: Path, out: Path, source_info: ModelInfo, plate: int, 
                 c = p.get("colour", 1)
                 extr[mid] = (extruder_map or {}).get(c, c)
         base = add_models(base, out.with_name(out.stem + ".models.3mf"), added, foreign, extr,
-                          keep_support_marks=keep_support_marks)
+                          keep_support_marks=keep_support_marks, plan=plan, lost=lost)
         temps.append(base)
     with zipfile.ZipFile(base) as z:
         items = _scan_items(z.read(root_model_path(z)))
@@ -626,7 +694,7 @@ def _nudge(foot: list[float]) -> tuple[float, float]:
 
 
 def arrange_plate(source: Path, info: ModelInfo, plate: int, parts: list[dict], process: str | None = None,
-                  timeout: int = 180, added: dict[str, AddedModel] | None = None) -> list[dict]:
+                  timeout: int = 180, added: dict[str, AddedModel] | None = None, plan: PartPlan | None = None) -> list[dict]:
     """OrcaSlicer's own arrange on the edited plate (skipped parts removed, scale/rotation/mirror kept).
     Returns the request's parts with new transforms (4x4 row-major, G-code frame) for the included ones;
     skipped parts come back unchanged. Parts that still touch the no-print corner are nudged out of it."""
@@ -646,10 +714,10 @@ def arrange_plate(source: Path, info: ModelInfo, plate: int, parts: list[dict], 
             from .threemf import read_3mf
             source = stl_to_3mf(source, work / "stl_wrapped.3mf")
             info = read_3mf(source)
-        stripped = strip_3mf(source, work / "stripped.3mf")
+        stripped = strip_3mf(source, work / "stripped.3mf", plan=plan)
         extracted = extract_plate(stripped, work / "plate.3mf", plate, plate_origin(source, info, plate))
         edited = work / "edited.3mf"
-        apply_edits(extracted, edited, info, plate, parts, added)
+        apply_edits(extracted, edited, info, plate, parts, added, plan=plan)
         arranged = orca.arrange_3mf(edited, VENDOR, MACHINE, process or defaults.balanced(), work / "out", timeout=timeout)
         with zipfile.ZipFile(edited) as z:
             old_items = _scan_items(z.read(root_model_path(z)))

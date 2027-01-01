@@ -24,7 +24,7 @@ def test_combine_adds_a_new_model_and_remembers_its_sources(env, monkeypatch):  
     app, c, tmp = env
     seen = {}
 
-    def fake(items, process, work, mode="layers", supports=False):
+    def fake(items, process, work, mode="layers", supports=False, **_):
         seen["mode"] = mode
         seen["plates"] = [(r["id"], n) for r, _s, _i, n in items]
         seen["process"] = process
@@ -64,7 +64,7 @@ def test_combine_refusals(env, monkeypatch):  # noqa: F811
     gone = {"items": [{"model_id": mid, "plate": 1}, {"model_id": "000000000000", "plate": 1}], "process": "P"}
     assert c.post("/api/library/combine", json=gone).status_code == 404
 
-    def nope(items, process, work, mode="layers", supports=False):
+    def nope(items, process, work, mode="layers", supports=False, **_):
         raise CombineError("Needs 5 colours; CANVAS holds 4")
     monkeypatch.setattr(api, "build_combined", nope)
     two = {"items": [{"model_id": mid, "plate": 1}, {"model_id": mid, "plate": 2}], "process": "P"}
@@ -76,7 +76,7 @@ def test_one_at_a_time_sets_the_print_order(env, monkeypatch):  # noqa: F811
     app, c, tmp = env
     seen = {}
 
-    def fake(items, process, work, mode="layers", supports=False):
+    def fake(items, process, work, mode="layers", supports=False, **_):
         seen["mode"] = mode
         work.mkdir(parents=True, exist_ok=True)
         shutil.copy(items[0][1], work / "result.3mf")
@@ -102,7 +102,7 @@ def test_slice_the_sources_that_have_no_slice_yet(env, monkeypatch):  # noqa: F8
 
     app, c, tmp = env
 
-    def fake(items, process, work, mode="layers", supports=False):
+    def fake(items, process, work, mode="layers", supports=False, **_):
         work.mkdir(parents=True, exist_ok=True)
         shutil.copy(items[0][1], work / "result.3mf")
         with zipfile.ZipFile(work / "result.3mf", "a") as z:
@@ -130,7 +130,7 @@ def test_slice_the_sources_that_have_no_slice_yet(env, monkeypatch):  # noqa: F8
 def test_no_brim_when_every_part_is_big_enough(env, monkeypatch):  # noqa: F811
     app, c, tmp = env
 
-    def fake(items, process, work, mode="layers", supports=False):
+    def fake(items, process, work, mode="layers", supports=False, **_):
         work.mkdir(parents=True, exist_ok=True)
         shutil.copy(items[0][1], work / "result.3mf")
         with zipfile.ZipFile(work / "result.3mf", "a") as z:
@@ -166,7 +166,7 @@ def test_combine_arranges_for_supports_when_a_plate_uses_them(env, monkeypatch):
     app, c, tmp = env
     seen = {}
 
-    def fake(items, process, work, mode="layers", supports=False):
+    def fake(items, process, work, mode="layers", supports=False, **_):
         seen["supports"] = supports
         work.mkdir(parents=True, exist_ok=True)
         shutil.copy(items[0][1], work / "result.3mf")
@@ -183,7 +183,7 @@ def test_combine_arranges_for_supports_when_a_plate_uses_them(env, monkeypatch):
 def test_sources_still_slicing_show_progress_and_are_not_queued_twice(env, monkeypatch):  # noqa: F811
     app, c, tmp = env
 
-    def fake(items, process, work, mode="layers", supports=False):
+    def fake(items, process, work, mode="layers", supports=False, **_):
         work.mkdir(parents=True, exist_ok=True)
         shutil.copy(items[0][1], work / "result.3mf")
         with zipfile.ZipFile(work / "result.3mf", "a") as z:
@@ -209,7 +209,7 @@ def test_sources_still_slicing_show_progress_and_are_not_queued_twice(env, monke
 def test_a_failed_source_slice_is_reported_and_retried_with_arrange(env, monkeypatch):  # noqa: F811
     app, c, tmp = env
 
-    def fake(items, process, work, mode="layers", supports=False):
+    def fake(items, process, work, mode="layers", supports=False, **_):
         work.mkdir(parents=True, exist_ok=True)
         shutil.copy(items[0][1], work / "result.3mf")
         with zipfile.ZipFile(work / "result.3mf", "a") as z:
@@ -235,7 +235,7 @@ def test_combine_again_makes_a_second_model_the_same_way(env, monkeypatch):  # n
     app, c, tmp = env
     seen = []
 
-    def fake(items, process, work, mode="layers", supports=False):
+    def fake(items, process, work, mode="layers", supports=False, **_):
         seen.append(([(r["id"], n) for r, _s, _i, n in items], process, mode))
         work.mkdir(parents=True, exist_ok=True)
         shutil.copy(items[0][1], work / "result.3mf")
@@ -289,7 +289,7 @@ def test_combine_again_is_remembered_while_it_runs_and_after(env, monkeypatch): 
     app, c, tmp = env
     hold, started, runs = threading.Event(), threading.Event(), []
 
-    def fake(items, process, work, mode="layers", supports=False):
+    def fake(items, process, work, mode="layers", supports=False, **_):
         runs.append(1)
         if len(runs) == 2:
             started.set()
@@ -329,7 +329,7 @@ def test_combine_again_is_remembered_while_it_runs_and_after(env, monkeypatch): 
 def test_a_combined_model_is_complete_as_soon_as_it_is_ready(env, monkeypatch):  # noqa: F811
     app, c, tmp = env
 
-    def fake(items, process, work, mode="layers", supports=False):
+    def fake(items, process, work, mode="layers", supports=False, **_):
         work.mkdir(parents=True, exist_ok=True)
         shutil.copy(items[0][1], work / "result.3mf")
         with zipfile.ZipFile(work / "result.3mf", "a") as z:
@@ -355,7 +355,7 @@ def test_combines_running_and_waiting_are_listed(env, monkeypatch):  # noqa: F81
     app, c, tmp = env
     hold, started = threading.Event(), threading.Event()
 
-    def fake(items, process, work, mode="layers", supports=False):
+    def fake(items, process, work, mode="layers", supports=False, **_):
         started.set()
         assert hold.wait(20)
         raise CombineError("Does not fit")

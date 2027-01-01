@@ -61,4 +61,6 @@ Optional, and for people who already use Home Assistant with MQTT (the Mosquitto
 2. Save the MQTT password in PowerShell: `setx HA_MQTT_PASSWORD "your password"`
 3. Quit PrintEase 3D from its green icon and open it again from the Start menu.
 
+If the app says Home Assistant refused the user name or password, check both and do step 3 again.
+
 The printer appears in Home Assistant under *Settings > Devices > MQTT* as "CC2 (PrintEase 3D)".

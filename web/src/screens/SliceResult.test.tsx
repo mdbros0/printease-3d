@@ -37,6 +37,36 @@ describe("SliceResult", () => {
     expect(p).toHaveAttribute("data-url", "/api/slices/s1/toolpath");
   });
 
+  it("lists the parts that printed with their own settings", async () => {
+    mockApi({ "GET /api/slices/s1": { body: { ...DONE, stats: { ...(DONE.stats as unknown as object), parts: [{ name: "Lid", values: { wall_loops: 4 }, areas: [] }] } } },
+      "GET /api/settings/spec": { body: { groups: [], settings: [{ id: "wall_loops", group: "s", label: "Walls", kind: "stepper", unit: "", min: 1, max: 9, step: 1, choices: [] }] } } });
+    render(<SliceResult {...props} />);
+    const box = await screen.findByRole("region", { name: "Per-part settings" });
+    expect(box).toHaveTextContent("Lid");
+    expect(box).toHaveTextContent("Walls 4");
+  });
+
+  it("says when the prime tower had to be left out, and nothing when it is there", async () => {
+    mockApi({ "GET /api/slices/s1": { body: { ...DONE, stats: { ...(DONE.stats as unknown as object), prime_tower: "layer_heights" } } } });
+    const { unmount } = render(<SliceResult {...props} />);
+    expect(await screen.findByText(/No prime tower: parts have different layer heights/)).toBeInTheDocument();
+    unmount();
+    mockApi({ "GET /api/slices/s1": { body: { ...DONE, stats: { ...(DONE.stats as unknown as object), prime_tower: "no_room" } } } });
+    const second = render(<SliceResult {...props} />);
+    expect(await screen.findByText(/No prime tower: there was no room/)).toBeInTheDocument();
+    second.unmount();
+    mockApi({ "GET /api/slices/s1": { body: { ...DONE, stats: { ...(DONE.stats as unknown as object), prime_tower: "on" } } } });
+    render(<SliceResult {...props} />);
+    await screen.findByTitle("Time");
+    expect(screen.queryByText(/No prime tower/)).toBeNull();
+  });
+
+  it("says what the prime tower costs", async () => {
+    mockApi({ "GET /api/slices/s1": { body: { ...DONE, stats: { ...(DONE.stats as unknown as object), prime_tower: "on", prime_tower_g: 14.23 } } } });
+    render(<SliceResult {...props} />);
+    expect(await screen.findByText(/Includes a 14.2 g prime tower/)).toBeInTheDocument();
+  });
+
   it("shows the likely time once there are enough finished prints to tell", async () => {
     mockApi({ "GET /api/slices/s1": { body: DONE }, "GET /api/stats/extra": { body: { seconds: 578, prints: 10 } } });
     const { unmount } = render(<SliceResult {...props} />);

@@ -16,12 +16,20 @@ import type { PrinterState } from "../types";
 import { useSpools, type SpoolsData } from "../spools";
 import { formatCost, sliceCost, useCurrency } from "../stats";
 import { queueJob } from "../queue";
+import { partsOf, useSpec } from "../components/SliceCompare";
+import { printedLines } from "../partSettings";
+import { PartLines } from "../components/PartLines";
 import { Separately } from "../components/CombineSheet";
 
 const MANY_SWAPS = 10;   // a combined print by layer with this many colour changes is usually faster By object
 
 const POLL_MS = 700;
 const LAYOUT_WARNING = "The file's original layout didn't fit the CC2's bed (its right-front corner is a no-print zone), so OrcaSlicer moved the parts. Check where they are in the preview before printing.";
+
+const NO_TOWER: Record<string, string> = {
+  layer_heights: "No prime tower: parts have different layer heights, and the slicer can't build one then. Colours may be less clean after a change.",
+  no_room: "No prime tower: there was no room for it on this plate. Colours may be less clean after a change.",
+};
 
 const grams = (g: unknown) => `${Math.round(Number(g) * 10) / 10} g`;
 
@@ -51,6 +59,7 @@ export function SliceResult({ sliceId, model, status, onBack, onEditSettings }: 
   const extra = useExtra();
   const [timelapse, setTimelapse] = useState(() => remembered(START_KEY.timelapse));
   const [bedLevel, setBedLevel] = useState<boolean | null>(null);   // null until the slice's own choice is known
+  const spec = useSpec(!!slice && !!partsOf(slice));
   const flip = (key: string, on: boolean, set: (v: boolean) => void) => { localStorage.setItem(key, on ? "1" : "0"); set(on); };
   const state = slice?.status;
   const active = !state || state === "queued" || state === "running";
@@ -151,6 +160,7 @@ export function SliceResult({ sliceId, model, status, onBack, onEditSettings }: 
     } catch (e) { toast((e as Error).message); }
   }
 
+  const partLines = spec ? printedLines(spec, partsOf(slice)) : [];
   const stat = (icon: LucideIcon, label: string, value: string) => <IconStat icon={icon} label={label} value={value} />;
   const rowBed = (slice.settings as { bed_level?: unknown } | null)?.bed_level;
   const bed = bedLevel ?? (typeof rowBed === "boolean" ? rowBed : rememberedBed());
@@ -181,6 +191,16 @@ export function SliceResult({ sliceId, model, status, onBack, onEditSettings }: 
       {stat(Palette, "Colour changes", String(st.tool_changes ?? 0))}
       {stat(Layers, "Layers", String(st.layers ?? ""))}
     </div>
+    {Number(st.prime_tower_g) > 0 && (
+      <p className="px-1 text-xs text-muted">{`Includes a ${grams(st.prime_tower_g)} prime tower for clean colour changes. It also adds some time; you can turn it off in Advanced settings.`}</p>
+    )}
+    {NO_TOWER[String(st.prime_tower)] && <Banner kind="warn">{NO_TOWER[String(st.prime_tower)]}</Banner>}
+    {partLines.length > 0 && (
+      <section aria-label="Per-part settings" className="rounded-[20px] bg-card px-4 py-3">
+        <h3 className="text-sm font-semibold">{`${partLines.length} ${partLines.length === 1 ? "part has its" : "parts have their"} own settings`}</h3>
+        <PartLines lines={partLines} />
+      </section>
+    )}
     {extra.prints > 0 && extra.seconds >= 60 && slicerSeconds(st.estimated_time) > 0 && (
       <p className="px-1 text-sm text-muted">Likely time{" "}
         <span className="num font-semibold text-fg">{duration(slicerSeconds(st.estimated_time) + extra.seconds)}</span>
